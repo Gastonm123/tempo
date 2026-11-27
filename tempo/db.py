@@ -1,8 +1,9 @@
 """Persistencia: interfaz `Store` y su implementacion SQLite.
 
-Es el unico modulo que escribe SQL. Las fechas se guardan como texto ISO-8601
-en UTC (con fecha, hora y offset): asi se comparan correctamente como texto y
-no dependen de cambios de horario. Al leerlas se devuelven con zona horaria;
+Es el unico modulo que escribe SQL, junto con `tempo.migrations`, que crea y
+transforma el esquema. Las fechas se guardan como texto ISO-8601 en UTC (con
+fecha, hora y offset): asi se comparan correctamente como texto y no dependen
+de cambios de horario. Al leerlas se devuelven con zona horaria;
 la conversion a hora local la hace quien las muestra.
 
 Las excepciones de sqlite3 que corresponden a fallas esperables (por ejemplo
@@ -19,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+from tempo.migrations import migrate
 from tempo.models import Client, Pause, Project, Session
 from tempo.result import (
     ClientNameTaken,
@@ -29,65 +31,6 @@ from tempo.result import (
     SessionAlreadyActive,
 )
 from tempo.sessions import Span
-
-SCHEMA_VERSION = 1
-
-_SCHEMA = """
-CREATE TABLE clients (
-    id       INTEGER PRIMARY KEY,
-    name     TEXT    NOT NULL UNIQUE,
-    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
-);
-
-CREATE TABLE projects (
-    id          INTEGER PRIMARY KEY,
-    name        TEXT    NOT NULL UNIQUE,
-    client_id   INTEGER REFERENCES clients(id),
-    description TEXT    NOT NULL DEFAULT '',
-    archived    INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
-);
-
--- El cliente de un proyecto se fija al crearlo y no se puede cambiar.
-CREATE TRIGGER project_client_immutable
-BEFORE UPDATE OF client_id ON projects
-WHEN OLD.client_id IS NOT NEW.client_id
-BEGIN
-    SELECT RAISE(ABORT, 'project client is immutable');
-END;
-
-CREATE TABLE sessions (
-    id          INTEGER PRIMARY KEY,
-    project_id  INTEGER NOT NULL REFERENCES projects(id),
-    description TEXT    NOT NULL DEFAULT '',
-    start_at    TEXT    NOT NULL,
-    duration_s  INTEGER NOT NULL CHECK (duration_s > 0),
-    end_at      TEXT,
-    CHECK (end_at IS NULL OR end_at >= start_at)
-);
-
--- Como maximo una sesion abierta.
-CREATE UNIQUE INDEX one_active ON sessions((1)) WHERE end_at IS NULL;
-CREATE INDEX sessions_start ON sessions(start_at);
-
-CREATE TABLE pauses (
-    id         INTEGER PRIMARY KEY,
-    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    start_at   TEXT    NOT NULL,
-    end_at     TEXT,
-    CHECK (end_at IS NULL OR end_at >= start_at)
-);
-
--- Como maximo una pausa abierta por sesion.
-CREATE UNIQUE INDEX one_open_pause ON pauses(session_id) WHERE end_at IS NULL;
-
--- Una fila por reporte guardado; un mes con al menos una fila queda bloqueado.
-CREATE TABLE exports (
-    id          INTEGER PRIMARY KEY,
-    month       TEXT NOT NULL,
-    exported_at TEXT NOT NULL
-);
-CREATE INDEX exports_month ON exports(month);
-"""
 
 
 def to_db(moment: datetime) -> str:
@@ -176,19 +119,10 @@ class SqliteStore(Store):
         self._conn.execute("PRAGMA busy_timeout = 5000")
         if str(path) != ":memory:":
             self._conn.execute("PRAGMA journal_mode = WAL")
-        self._migrate()
+        migrate(self._conn)
 
     def close(self) -> None:
         self._conn.close()
-
-    def _migrate(self) -> None:
-        version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:
-            # executescript hace COMMIT de lo pendiente antes de correr, asi que
-            # la transaccion va dentro del propio script.
-            self._conn.executescript(
-                f"BEGIN IMMEDIATE;\n{_SCHEMA}\nPRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
-            )
 
     @contextmanager
     def _transaction(self) -> Iterator[None]:

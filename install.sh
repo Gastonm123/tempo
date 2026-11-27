@@ -19,8 +19,9 @@ fi
 
 build="$(mktemp -d)"
 trap 'rm -rf "$build"' EXIT
-mkdir -p "$build/tempo"
+mkdir -p "$build/tempo/migrations"
 cp "$here"/tempo/*.py "$build/tempo/"
+cp "$here"/tempo/migrations/*.py "$build/tempo/migrations/"
 mkdir -p "$bin_dir"
 python3 -m zipapp "$build" -p "/usr/bin/env python3" -m "tempo.cli:entry" -o "$target"
 chmod +x "$target"
