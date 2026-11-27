@@ -1038,6 +1038,7 @@ ARGPARSE_TEXTS = {
     "positional arguments": "argumentos",
     "options": "opciones",
     "show this help message and exit": "mostrar esta ayuda y salir",
+    "show program's version number and exit": "mostrar la version y salir",
     "%(prog)s: error: %(message)s\n": "%(prog)s: error: %(message)s\n",
     "argument %(argument_name)s: %(message)s": "argumento %(argument_name)s: %(message)s",
     "the following arguments are required: %s": "faltan los argumentos: %s",
@@ -1075,6 +1076,8 @@ def build_parser(list_days: int, report_days: int) -> argparse.ArgumentParser:
     esta deprecado."""
     translate_argparse()
     parser = argparse.ArgumentParser(prog="tempo", description="Gestor de sesiones de trabajo.")
+    parser.add_argument("--version", action="version",
+                        version=f"tempo {tempo_package.__version__}")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMANDO")
 
     def add(name: str, handler: Callable[[Deps, argparse.Namespace], int], text: str,

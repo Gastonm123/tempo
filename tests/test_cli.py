@@ -172,6 +172,12 @@ class CliTest(unittest.TestCase):
                 self.assertIn("esta deprecado y no hace nada", term.errors[0])
                 self.assertEqual(term.lines, [])
 
+    def test_version(self) -> None:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout), self.assertRaises(SystemExit) as exit_:
+            self.run_cli("--version")
+        self.assertEqual((exit_.exception.code, stdout.getvalue()), (0, "tempo 0.2.0\n"))
+
     def test_argument_errors_in_spanish_with_own_usage(self) -> None:
         for argv, expected in ((["foo"], "tempo: error: argumento COMANDO: opcion invalida: 'foo'"),
                                (["export", "--csv", "--md"], "tempo export: error: argumento"
