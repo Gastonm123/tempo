@@ -47,7 +47,7 @@ Los datos viven en `~/.local/tempo/` (base SQLite, reportes guardados y archivos
 | `tempo stop` | Cierra la sesión con el trabajo realizado cargado al iniciarla |
 | `tempo list` | Sesiones de los últimos 7 días; `--client` filtra por cliente |
 | `tempo edit ID` / `delete ID` | Corrige o borra una sesión cerrada |
-| `tempo export` | Exporta el mes terminado de un cliente; pregunta lo que no se pasa con `--month`, `--client`, `--csv`/`--md` u `--output` |
+| `tempo export` | Exporta un mes de un cliente, incluido el mes en curso; pregunta lo que no se pasa con `--month`, `--client`, `--csv`/`--md` u `--output` |
 | `tempo client …` | `add`, `list`, `edit`, `archive`, `unarchive` |
 | `tempo --version` | Versión instalada |
 

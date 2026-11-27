@@ -141,10 +141,9 @@ class CliTest(unittest.TestCase):
         acme = ok(self.rig.tempo.add_client("Acme"))
         self.closed_session("Acme")
         ok(self.rig.tempo.archive_client(acme.id))  # los archivados tambien se ofrecen
-        code, term = self.run_cli("export", answers=("11", "", "1", "1"))
+        code, term = self.run_cli("export", answers=("oct", "", "1", "1"))
         self.assertEqual(code, 0)
-        self.assertIn("  El mes 2026-11 todavia no termino. Solo se exportan meses terminados.",
-                      term.lines)
+        self.assertIn("  Mes invalido: 'oct'. Usa el numero de mes (10) o AAAA-MM.", term.lines)
         self.assertIn("Elige un cliente:\n  1) Acme\n  2) Sin cliente\n", term.output)
         self.assertIn("Elige un formato:\n  1) CSV\n  2) Markdown\n", term.output)
         self.assertEqual(term.lines[-1], "Reporte guardado en /reports/tempo-2026-10-acme.csv.")

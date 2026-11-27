@@ -6,6 +6,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 versiones siguen [Versionado Semántico](https://semver.org/lang/es/). Cada versión
 tiene un tag de git `vX.Y.Z`.
 
+## [Sin publicar]
+
+### Cambiado
+
+- `tempo export` acepta cualquier mes, también el que está en curso. Enter en la
+  pregunta del mes sigue eligiendo el mes anterior.
+
+### Eliminado
+
+- La restricción de exportar solo meses terminados.
+
 ## [0.2.0] - 2026-11-27
 
 ### Agregado
@@ -54,5 +65,6 @@ Durante su desarrollo se quitó la columna `pauses.reminded` sin cambiar la vers
 del esquema: una base creada antes de ese cambio la conserva. tempo no la usa y
 tiene un valor por defecto, así que no afecta el funcionamiento.
 
+[Sin publicar]: https://github.com/Gastonm123/tempo/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/Gastonm123/tempo/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Gastonm123/tempo/releases/tag/v0.1.0

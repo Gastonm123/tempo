@@ -915,7 +915,7 @@ def previous_month(tempo: Tempo) -> str:
 
 
 def ask_month(app: Deps) -> str:
-    """Pide un mes terminado; Enter elige el mes anterior."""
+    """Pide un mes; Enter elige el mes anterior, el que se suele facturar."""
     tempo = app.tempo
     default = previous_month(tempo)
 
@@ -923,12 +923,8 @@ def ask_month(app: Deps) -> str:
         match parse_month(text, tempo.local(tempo.now())):
             case Err(invalid):
                 return message(invalid)
-            case Ok(month):
-                match tempo.check_month_closed(month):
-                    case Err(open_month):
-                        return message(open_month)
-                    case Ok():
-                        return None
+            case Ok():
+                return None
 
     answer = app.terminal.text(f"Mes (10 o AAAA-MM) [{default}]", default=default,
                                validate=problem)
@@ -985,11 +981,6 @@ def cmd_export(app: Deps, args: argparse.Namespace) -> int:
                 return fail(term, error)
             case Ok(month):
                 pass
-    match tempo.check_month_closed(month):
-        case Err(error):
-            return fail(term, error)
-        case Ok():
-            pass
     if args.client is None:
         picked = pick_export_client(app)
     else:
@@ -1145,7 +1136,7 @@ def build_parser(list_days: int, report_days: int) -> argparse.ArgumentParser:
 
     exporting = add("export", cmd_export,
                     "exportar el mes de un cliente; lo que falte se pregunta")
-    exporting.add_argument("--month", metavar="MES", help="mes terminado: 10 o AAAA-MM")
+    exporting.add_argument("--month", metavar="MES", help="mes: 10 o AAAA-MM")
     exporting.add_argument("--client", metavar="NOMBRE", help="cliente")
     formats = exporting.add_mutually_exclusive_group()
     formats.add_argument("--csv", action="store_true", help="formato CSV")

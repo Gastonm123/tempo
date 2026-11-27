@@ -72,7 +72,7 @@ type PauseError = NoActiveSession | AlreadyPaused | SessionExpired
 type EditError = (SessionNotFound | SessionIsActive | InvalidInterval | ClientNotFound
                   | EmptyDescription)
 type DeleteError = SessionNotFound
-type ExportError = MonthNotClosed | OpenSessionInMonth | EmptyMonth
+type ExportError = OpenSessionInMonth | EmptyMonth
 type Format = Literal["csv", "md"]
 
 RENDERERS: dict[Format, Renderer] = {"csv": CsvRenderer(), "md": MarkdownRenderer()}
@@ -615,20 +615,16 @@ class Tempo:
             client=client.name,
         )
 
+    @tempo_deprecated("los meses en curso tambien se exportan")
     def check_month_closed(self, month: str) -> Result[None, MonthNotClosed]:
-        """Solo se exportan meses terminados."""
+        """Exigia que el mes ya hubiera terminado."""
         if month >= self.month_of(self._clock.now()):
             return Err(MonthNotClosed(month))
         return Ok(None)
 
     def month_report(self, month: str, client: Client) -> Result[Report, ExportError]:
-        """Reporte de un mes exportable del cliente: terminado, sin sesiones
-        abiertas y no vacio."""
-        match self.check_month_closed(month):
-            case Err() as open_month:
-                return open_month
-            case Ok():
-                pass
+        """Reporte de un mes exportable del cliente: cualquier mes, incluido el
+        actual, sin sesiones abiertas del cliente y no vacio."""
         start, end = month_bounds(month, self._tz)
         found = self._store.sessions_between(start, end, client.id)
         open_session = next((s for s in found if s.is_open), None)

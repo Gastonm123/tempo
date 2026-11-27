@@ -39,7 +39,7 @@ Los proyectos están deprecados: la tabla `projects` y su trigger `project_clien
 | Regla | Dónde | Falla |
 |---|---|---|
 | Un export es de un mes y un cliente | `Tempo.export_month` | `ClientNotFound` |
-| Solo se exportan meses terminados | `Tempo.check_month_closed`; entrada: la CLI repregunta el mes | `MonthNotClosed` |
+| Se exporta cualquier mes, también el que está en curso | — | — |
 | No se exporta un mes con una sesión abierta del cliente que empezó en él | `Tempo.month_report` | `OpenSessionInMonth` |
 | No se exporta un mes sin sesiones del cliente | `Tempo.month_report` | `EmptyMonth` |
 | Cada export queda registrado en `exports`, aunque se repita el mes | `Tempo.export_month` | — |

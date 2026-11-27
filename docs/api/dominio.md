@@ -104,8 +104,8 @@ Todos llevan `@tempo_deprecated`. `project_locked_month` lanza `NotImplementedEr
 | Método | Ok | Err |
 |---|---|---|
 | `report(start, end, client)` | `Report` de las sesiones cerradas del cliente con inicio en `[start, end)` | — |
-| `check_month_closed(month)` | `None` | `MonthNotClosed` |
-| `month_report(month, client)` | `Report` del mes | `MonthNotClosed`, `OpenSessionInMonth`, `EmptyMonth` |
+| `month_report(month, client)` | `Report` del mes, cualquiera sea | `OpenSessionInMonth`, `EmptyMonth` |
+| `check_month_closed(month)` | deprecado: los meses en curso también se exportan | — |
 | `export_month(month, client_id, fmt, output)` | `Path` del archivo escrito | `ClientNotFound`, las de `month_report` |
 | `export_month_filtered(...)` | deprecado; lanza `NotImplementedError` | — |
 
@@ -140,7 +140,7 @@ Todas son dataclasses `frozen` en `result.py`; `DomainError` es su unión.
 | `ClientHasActiveProjects` | `projects: tuple[str, ...]` | `archive_client(cascade=False)`, deprecado |
 | `InvalidInterval` | `start`, `end` | `end <= start` al editar |
 | `MonthLocked` | `month` | ya no se produce: los meses exportados no se bloquean |
-| `MonthNotClosed` | `month` | export del mes actual o futuro |
+| `MonthNotClosed` | `month` | ya no se produce: se exporta cualquier mes |
 | `OpenSessionInMonth` | `month`, `session_id` | |
 | `EmptyMonth` | `month` | |
 | `FileExists` | `path` | `ReportStore.save` sin `overwrite` sobre un archivo existente; los exports siempre sobrescriben |

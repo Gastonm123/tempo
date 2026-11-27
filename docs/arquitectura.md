@@ -80,7 +80,7 @@ class Err(Generic[E]):
 type Result[V, F] = Ok[V] | Err[F]
 ```
 
-Cada falla esperable es una dataclass inmutable en `result.py` (`MonthNotClosed(month)`, `InvalidOutput(path)`, …) y cada operación declara en su tipo cuáles puede devolver:
+Cada falla esperable es una dataclass inmutable en `result.py` (`EmptyMonth(month)`, `InvalidOutput(path)`, …) y cada operación declara en su tipo cuáles puede devolver:
 
 ```python
 def start(self, client_id: int, duration_s: int, description: str

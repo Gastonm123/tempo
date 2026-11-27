@@ -151,7 +151,7 @@ tempo export [--month MES] [--client NOMBRE] [--csv | --md] [--output ARCHIVO]
 
 | Opción | Valor | Si falta |
 |---|---|---|
-| `--month` | `N` (año actual) o `AAAA-MM`; solo meses terminados | se pregunta; Enter = mes anterior |
+| `--month` | `N` (año actual) o `AAAA-MM`; cualquier mes, incluido el actual | se pregunta; Enter = mes anterior |
 | `--client` | nombre de un cliente, activo o archivado | lista de todos los clientes |
 | `--csv` / `--md` | formato; excluyentes | lista CSV / Markdown, salvo con `--output` |
 | `--output` | ruta terminada en `.csv` o `.md`, relativa al directorio actual o absoluta; su extensión define el formato | `$TEMPO_HOME/reports/tempo-AAAA-MM-<cliente>.<ext>` |

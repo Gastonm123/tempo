@@ -21,7 +21,6 @@ from tempo.result import (
     FormatMismatch,
     InvalidMonth,
     InvalidOutput,
-    MonthNotClosed,
     Ok,
     OpenSessionInMonth,
 )
@@ -131,11 +130,11 @@ class ExportTest(unittest.TestCase):
         rows = self.rig.store._conn.execute("SELECT month, client_id FROM exports ORDER BY id")
         return [(row["month"], row["client_id"]) for row in rows]
 
-    def test_only_closed_months(self) -> None:
-        for month in ("2026-11", "2026-12"):
-            with self.subTest(month=month):
-                self.assertEqual(self.rig.tempo.export_month(month, self.acme.id, "csv", None),
-                                 Err(MonthNotClosed(month)))
+    def test_current_month_can_be_exported(self) -> None:
+        closed(self.rig, self.acme, at(11, 9, 8), at(11, 9, 9))
+        self.rig.clock.set(at(11, 9, 10))
+        path = ok(self.rig.tempo.export_month("2026-11", self.acme.id, "csv", None))
+        self.assertEqual(path, Path("/reports/tempo-2026-11-acme.csv"))
 
     def test_open_session_blocks_export(self) -> None:
         rig = make_rig(at(10, 31, 23))

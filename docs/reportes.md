@@ -37,7 +37,7 @@ tempo export --month 2025-10 --client Acme --output ~/facturas/acme-octubre.md
 
 Lo que no llega por argumento se pregunta, en este orden:
 
-1. **Mes**: `Mes (10 o AAAA-MM) [AAAA-MM]`; Enter elige el mes anterior. Un mes inválido o que todavía no terminó se rechaza al escribirlo y se vuelve a preguntar.
+1. **Mes**: `Mes (10 o AAAA-MM) [AAAA-MM]`; Enter elige el mes anterior, que es el que se suele facturar. Se acepta cualquier mes, también el que está en curso; uno mal escrito se rechaza al escribirlo y se vuelve a preguntar.
 2. **Cliente**: lista de todos los clientes, activos y archivados, sin filtrar por si tienen sesiones en el mes. No se puede crear uno desde acá.
 3. **Formato**: lista CSV / Markdown. No se pregunta si se pasó `--csv`, `--md` u `--output`.
 
@@ -62,9 +62,8 @@ Se evalúa en este orden:
 
 | Falla | Condición |
 |---|---|
-| `MonthNotClosed(month)` | `month >= mes actual` (comparación de texto `AAAA-MM`): el mes actual y los futuros. Lo resuelve `check_month_closed`, que la CLI usa también al preguntar el mes |
-| `OpenSessionInMonth(month, id)` | alguna sesión del cliente que empezó en el mes sigue abierta |
-| `EmptyMonth(month)` | el cliente no tiene sesiones en el mes |
+| `OpenSessionInMonth(month, id)` | alguna sesión del cliente que empezó en el mes sigue abierta; al exportar el mes en curso, hay que cerrar la sesión activa antes |
+| `EmptyMonth(month)` | el cliente no tiene sesiones en el mes; es lo que da un mes futuro |
 
 Los límites del mes salen de `month_bounds(month, tz)`: el primer instante del mes y del siguiente, en hora local, con el cambio de año resuelto (`2026-12` → `[2026-12-01, 2027-01-01)`).
 
