@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import csv
 import io
+import re
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
@@ -54,14 +56,18 @@ def month_title(month: str) -> str:
     return f"{MONTH_NAMES[int(month[5:]) - 1]} {month[:4]}"
 
 
+def slug(name: str) -> str:
+    """Nombre apto para un archivo: minusculas ASCII y guiones. 'Acme S.A.' -> 'acme-s-a'."""
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-") or "cliente"
+
+
 # --- El dato Report -------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class ReportRow:
     session_id: int
-    project: str
-    client: str | None
     start: datetime  # hora local
     end: datetime  # hora local
     worked_s: int
@@ -85,6 +91,8 @@ class MonthGroup:
 
 @dataclass(frozen=True, slots=True)
 class ProjectSummary:
+    """Deprecado: un reporte es siempre de un solo cliente y no tiene resumen."""
+
     project: str
     client: str | None
     sessions: int
@@ -93,9 +101,10 @@ class ProjectSummary:
 
 @dataclass(frozen=True, slots=True)
 class Report:
+    """Reporte de un solo cliente."""
+
+    client: str
     months: tuple[MonthGroup, ...]
-    projects: tuple[str, ...] | None  # None = todos los proyectos
-    summary: tuple[ProjectSummary, ...]  # vacio si hay un solo proyecto
     generated_at: datetime
 
     @property
@@ -116,7 +125,7 @@ def build_report(
     *,
     tz: tzinfo | None,
     generated_at: datetime,
-    projects: Sequence[str] | None,
+    client: str,
 ) -> Report:
     """Arma el reporte con las sesiones cerradas; las abiertas se ignoran."""
     rows: list[ReportRow] = []
@@ -126,8 +135,6 @@ def build_report(
         rows.append(
             ReportRow(
                 session_id=session.id,
-                project=session.project_name,
-                client=session.client_name,
                 start=session.start_at.astimezone(tz),
                 end=session.end_at.astimezone(tz),
                 worked_s=calc.worked_seconds(session.start_at, session.pauses, session.end_at),
@@ -139,23 +146,7 @@ def build_report(
     for row in rows:
         groups.setdefault(row.start.strftime("%Y-%m"), []).append(row)
     months = tuple(MonthGroup(month, tuple(items)) for month, items in groups.items())
-
-    totals: dict[str, ProjectSummary] = {}
-    for row in rows:
-        previous = totals.get(row.project)
-        totals[row.project] = ProjectSummary(
-            project=row.project,
-            client=row.client,
-            sessions=(previous.sessions if previous else 0) + 1,
-            worked_s=(previous.worked_s if previous else 0) + row.worked_s,
-        )
-    summary = tuple(sorted(totals.values(), key=lambda p: p.project)) if len(totals) > 1 else ()
-    return Report(
-        months=months,
-        projects=None if projects is None else tuple(projects),
-        summary=summary,
-        generated_at=generated_at,
-    )
+    return Report(client=client, months=months, generated_at=generated_at)
 
 
 # --- Renderers ------------------------------------------------------------
@@ -167,15 +158,6 @@ class Renderer(Protocol):
 
 def _when(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%d %H:%M")
-
-
-def _projects_label(report: Report) -> str:
-    if report.projects is None:
-        return "todos"
-    if len(report.projects) == 1 and report.rows:
-        client = report.rows[0].client
-        return f"{report.projects[0]} ({client})" if client else report.projects[0]
-    return ", ".join(report.projects)
 
 
 _GAP = "  "
@@ -209,19 +191,15 @@ def text_table(
 
 
 # La terminal va en ASCII; el Markdown exportado, con la ortografia normal.
-_TERMINAL_HEADERS = ("Inicio", "Fin", "Proyecto", "Trabajado", "En pausa", "Duracion",
-                     "Trabajo realizado")
-_MARKDOWN_HEADERS = ("Inicio", "Fin", "Proyecto", "Trabajado", "En pausa", "Duración",
-                     "Trabajo realizado")
-_SUMMARY_HEADERS = ("Proyecto", "Cliente", "Sesiones", "Trabajado")
-_TIME_COLUMNS = {3, 4, 5}
+_TERMINAL_HEADERS = ("Inicio", "Fin", "Trabajado", "En pausa", "Duracion", "Trabajo realizado")
+_MARKDOWN_HEADERS = ("Inicio", "Fin", "Trabajado", "En pausa", "Duración", "Trabajo realizado")
+_TIME_COLUMNS = {2, 3, 4}
 
 
 def _detail_cells(row: ReportRow, duration: Callable[[int], str]) -> list[str]:
     return [
         _when(row.start),
         _when(row.end),
-        row.project,
         duration(row.worked_s),
         duration(row.paused_s),
         duration(row.duration_s),
@@ -240,26 +218,21 @@ class TerminalRenderer(Renderer):
         if report.is_empty:
             out.write("No hay sesiones en el periodo.\n")
             return
+        out.write(f"Cliente: {report.client}\n")
         for group in report.months:
             out.write(f"\n── {month_title(group.month)} ──\n")
             rows = [_detail_cells(r, format_duration) for r in group.rows]
             for text in text_table(_TERMINAL_HEADERS, rows, _TIME_COLUMNS, self._width):
                 out.write(text + "\n")
             out.write(f"Total del mes: {format_duration(group.worked_s)}\n")
-        if report.summary:
-            out.write("\n── Resumen por proyecto ──\n")
-            cells = [[p.project, p.client or "", str(p.sessions), format_duration(p.worked_s)]
-                     for p in report.summary]
-            for text in text_table(_SUMMARY_HEADERS, cells, {2, 3}):
-                out.write(text + "\n")
         out.write(f"\nTotal: {format_duration(report.worked_s)}\n")
 
 
 class CsvRenderer(Renderer):
     """RFC 4180, UTF-8 con BOM, una fila por sesion, sin totales."""
 
-    HEADERS = ("id", "proyecto", "cliente", "inicio", "fin", "horas_trabajadas",
-               "horas_pausa", "descripcion")
+    HEADERS = ("id", "cliente", "inicio", "fin", "horas_trabajadas", "horas_pausa",
+               "descripcion")
 
     def render(self, report: Report, out: TextIO) -> None:
         out.write("\ufeff")
@@ -268,8 +241,7 @@ class CsvRenderer(Renderer):
         for row in report.rows:
             writer.writerow([
                 row.session_id,
-                row.project,
-                row.client or "",
+                report.client,
                 _when(row.start),
                 _when(row.end),
                 format_hours(row.worked_s),
@@ -290,23 +262,16 @@ def _md_table(headers: Sequence[str], rows: Sequence[Sequence[str]], right: set[
 
 
 class MarkdownRenderer(Renderer):
-    """Reporte de un mes: encabezado, resumen por proyecto (si hay varios) y detalle."""
+    """Reporte de un mes: encabezado con el cliente y detalle de sesiones."""
 
     def render(self, report: Report, out: TextIO) -> None:
         lines = [
             f"# Reporte de horas — {month_title(report.months[0].month)}",
             "",
-            f"- **Proyectos:** {_projects_label(report)}",
+            f"- **Cliente:** {report.client}",
             f"- **Generado:** {_when(report.generated_at)}",
             f"- **Total del mes:** {format_hm(report.worked_s)}",
         ]
-        if report.summary:
-            cells = [[p.project, p.client or "", str(p.sessions), format_hm(p.worked_s)]
-                     for p in report.summary]
-            cells.append(["**Total**", "", f"**{sum(p.sessions for p in report.summary)}**",
-                          f"**{format_hm(report.worked_s)}**"])
-            lines += ["", "## Resumen por proyecto", "",
-                      *_md_table(_SUMMARY_HEADERS, cells, {2, 3})]
         lines += ["", "## Detalle de sesiones", "",
                   *_md_table(_MARKDOWN_HEADERS, [_detail_cells(r, format_hm) for r in report.rows],
                              _TIME_COLUMNS)]

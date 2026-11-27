@@ -100,7 +100,7 @@ class Notifier:
                     self._ringing = (session.id, now + self._alarm_duration)
                     self._log_failure(self._alerter.alarm(
                         "Sesión terminada",
-                        f"Se cumplió el tiempo de {session.project_name}"
+                        f"Se cumplió el tiempo de {session.client_name}"
                         f" ({format_duration(session.duration_s)}). Usá tempo extend para"
                         " seguir o tempo stop para cerrarla.",
                         self._alarm_duration))
@@ -114,7 +114,7 @@ class Notifier:
                 if passed > sent:
                     self._log_failure(self._alerter.send(
                         "Pausa larga",
-                        f"La sesión de {session.project_name} lleva"
+                        f"La sesión de {session.client_name} lleva"
                         f" {format_duration(int((now - pause.start).total_seconds()))} pausada."
                         " Usá tempo resume para seguir."))
                 self._pause_alerts = (pause.id, passed)

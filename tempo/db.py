@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+from tempo.deprecation import PROJECTS_DEPRECATED, tempo_deprecated
 from tempo.migrations import migrate
 from tempo.models import Client, Pause, Project, Session
 from tempo.result import (
@@ -54,7 +55,7 @@ class Store(Protocol):
     def rename_client(self, client_id: int, name: str) -> Result[None, ClientNameTaken]: ...
     def set_client_archived(self, client_id: int, archived: bool) -> None: ...
 
-    # Proyectos
+    # Proyectos (deprecados: las sesiones se registran a un cliente)
     def add_project(
         self, name: str, client_id: int | None, description: str
     ) -> Result[Project, ProjectNameTaken]: ...
@@ -70,7 +71,7 @@ class Store(Protocol):
 
     # Sesiones
     def add_session(
-        self, project_id: int, description: str, start_at: datetime, duration_s: int
+        self, client_id: int, description: str, start_at: datetime, duration_s: int
     ) -> Result[Session, SessionAlreadyActive]: ...
     def get_session(self, session_id: int) -> Session | None: ...
     def active_session(self) -> Session | None: ...
@@ -78,7 +79,7 @@ class Store(Protocol):
         self,
         start: datetime,
         end: datetime,
-        project_ids: Sequence[int] | None = None,
+        client_id: int | None = None,
         limit: int | None = None,
     ) -> list[Session]:
         """Sesiones con inicio en [start, end), ordenadas por inicio."""
@@ -87,7 +88,7 @@ class Store(Protocol):
         self,
         session_id: int,
         *,
-        project_id: int,
+        client_id: int,
         description: str,
         start_at: datetime,
         duration_s: int,
@@ -102,10 +103,14 @@ class Store(Protocol):
     def replace_pauses(self, session_id: int, pauses: Sequence[Span]) -> None: ...
 
     # Reportes guardados
-    def add_export(self, month: str, exported_at: datetime) -> None: ...
-    def is_month_locked(self, month: str) -> bool: ...
+    def add_export(self, month: str, client_id: int, timestamp: datetime) -> None:
+        """Registra un export; cada export agrega una fila, aunque se repita el mes."""
+        ...
+    def is_month_locked(self, month: str) -> bool:
+        """Deprecado: los meses exportados ya no se bloquean."""
+        ...
     def exported_months(self) -> list[str]:
-        """Meses con al menos un reporte guardado, ordenados."""
+        """Deprecado. Meses con al menos un reporte guardado, ordenados."""
         ...
 
 
@@ -202,6 +207,7 @@ class SqliteStore(Store):
             archived=bool(row["archived"]),
         )
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def add_project(
         self, name: str, client_id: int | None, description: str
     ) -> Result[Project, ProjectNameTaken]:
@@ -219,16 +225,19 @@ class SqliteStore(Store):
         assert project is not None
         return Ok(project)
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def get_project(self, project_id: int) -> Project | None:
         row = self._conn.execute(
             self._PROJECT_SELECT + " WHERE p.id = ?", (project_id,)
         ).fetchone()
         return None if row is None else self._project(row)
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def find_project(self, name: str) -> Project | None:
         row = self._conn.execute(self._PROJECT_SELECT + " WHERE p.name = ?", (name,)).fetchone()
         return None if row is None else self._project(row)
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def list_projects(
         self, *, include_archived: bool, client_id: int | None = None
     ) -> list[Project]:
@@ -244,6 +253,7 @@ class SqliteStore(Store):
             sql += " WHERE " + " AND ".join(conditions)
         return [self._project(row) for row in self._conn.execute(sql + " ORDER BY p.name", params)]
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def update_project(
         self, project_id: int, *, name: str, description: str
     ) -> Result[None, ProjectNameTaken]:
@@ -258,6 +268,7 @@ class SqliteStore(Store):
             raise
         return Ok(None)
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def set_project_archived(self, project_id: int, archived: bool) -> None:
         self._conn.execute(
             "UPDATE projects SET archived = ? WHERE id = ?", (int(archived), project_id)
@@ -266,10 +277,9 @@ class SqliteStore(Store):
     # --- Sesiones -----------------------------------------------------------
 
     _SESSION_SELECT = """
-        SELECT s.*, p.name AS project_name, c.name AS client_name
+        SELECT s.*, c.name AS client_name
         FROM sessions s
-        JOIN projects p ON p.id = s.project_id
-        LEFT JOIN clients c ON c.id = p.client_id
+        LEFT JOIN clients c ON c.id = s.client_id
     """
 
     def _sessions(self, rows: list[sqlite3.Row]) -> list[Session]:
@@ -291,8 +301,7 @@ class SqliteStore(Store):
         return [
             Session(
                 id=row["id"],
-                project_id=row["project_id"],
-                project_name=row["project_name"],
+                client_id=row["client_id"],
                 client_name=row["client_name"],
                 description=row["description"],
                 start_at=from_db(row["start_at"]),
@@ -304,13 +313,13 @@ class SqliteStore(Store):
         ]
 
     def add_session(
-        self, project_id: int, description: str, start_at: datetime, duration_s: int
+        self, client_id: int, description: str, start_at: datetime, duration_s: int
     ) -> Result[Session, SessionAlreadyActive]:
         try:
             cursor = self._conn.execute(
-                "INSERT INTO sessions(project_id, description, start_at, duration_s)"
+                "INSERT INTO sessions(client_id, description, start_at, duration_s)"
                 " VALUES (?, ?, ?, ?)",
-                (project_id, description, to_db(start_at), duration_s),
+                (client_id, description, to_db(start_at), duration_s),
             )
         except sqlite3.IntegrityError as error:
             if "one_active" in str(error):
@@ -339,14 +348,14 @@ class SqliteStore(Store):
         self,
         start: datetime,
         end: datetime,
-        project_ids: Sequence[int] | None = None,
+        client_id: int | None = None,
         limit: int | None = None,
     ) -> list[Session]:
         sql = self._SESSION_SELECT + " WHERE s.start_at >= ? AND s.start_at < ?"
         params: list[object] = [to_db(start), to_db(end)]
-        if project_ids is not None:
-            sql += f" AND s.project_id IN ({','.join('?' * len(project_ids))})"
-            params.extend(project_ids)
+        if client_id is not None:
+            sql += " AND s.client_id = ?"
+            params.append(client_id)
         if limit is not None:
             # Las mas recientes, devueltas en orden cronologico.
             sql = f"SELECT * FROM ({sql} ORDER BY s.start_at DESC LIMIT ?) ORDER BY start_at"
@@ -359,17 +368,17 @@ class SqliteStore(Store):
         self,
         session_id: int,
         *,
-        project_id: int,
+        client_id: int,
         description: str,
         start_at: datetime,
         duration_s: int,
         end_at: datetime | None,
     ) -> None:
         self._conn.execute(
-            "UPDATE sessions SET project_id = ?, description = ?, start_at = ?,"
+            "UPDATE sessions SET client_id = ?, description = ?, start_at = ?,"
             " duration_s = ?, end_at = ? WHERE id = ?",
             (
-                project_id,
+                client_id,
                 description,
                 to_db(start_at),
                 duration_s,
@@ -415,15 +424,18 @@ class SqliteStore(Store):
 
     # --- Reportes guardados -------------------------------------------------
 
-    def add_export(self, month: str, exported_at: datetime) -> None:
+    def add_export(self, month: str, client_id: int, timestamp: datetime) -> None:
         self._conn.execute(
-            "INSERT INTO exports(month, exported_at) VALUES (?, ?)", (month, to_db(exported_at))
+            "INSERT INTO exports(month, client_id, timestamp) VALUES (?, ?, ?)",
+            (month, client_id, to_db(timestamp)),
         )
 
+    @tempo_deprecated("los meses exportados ya no se bloquean")
     def is_month_locked(self, month: str) -> bool:
         row = self._conn.execute("SELECT 1 FROM exports WHERE month = ? LIMIT 1", (month,))
         return row.fetchone() is not None
 
+    @tempo_deprecated("los meses exportados ya no se bloquean")
     def exported_months(self) -> list[str]:
         rows = self._conn.execute("SELECT DISTINCT month FROM exports ORDER BY month")
         return [row["month"] for row in rows]

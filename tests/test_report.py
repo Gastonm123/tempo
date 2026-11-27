@@ -3,7 +3,8 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from tempo.models import Project
+from tempo.models import Client
+from tempo.core import output_format, report_file_name
 from tempo.report import (
     CsvRenderer,
     MarkdownRenderer,
@@ -11,12 +12,15 @@ from tempo.report import (
     month_bounds,
     parse_month,
     render_to_text,
+    slug,
 )
 from tempo.result import (
     EmptyMonth,
     Err,
     FileExists,
+    FormatMismatch,
     InvalidMonth,
+    InvalidOutput,
     MonthNotClosed,
     Ok,
     OpenSessionInMonth,
@@ -25,9 +29,9 @@ from tempo.store_files import DiskReportStore
 from tests.helpers import HOUR, TZ, Rig, at, make_rig, ok
 
 
-def closed(rig: Rig, project: Project, start: datetime, end: datetime, text: str = "trabajo") -> None:
+def closed(rig: Rig, client: Client, start: datetime, end: datetime, text: str = "trabajo") -> None:
     rig.clock.set(start)
-    ok(rig.tempo.start(project.id, 24 * HOUR, text))
+    ok(rig.tempo.start(client.id, 24 * HOUR, text))
     rig.clock.set(end)
     ok(rig.tempo.stop(None))
 
@@ -45,109 +49,122 @@ class MonthTest(unittest.TestCase):
         self.assertEqual(month_bounds("2026-12", TZ), (at(12, 1, 0), at(1, 1, 0, year=2027)))
 
 
+class FileNameTest(unittest.TestCase):
+    def test_default_name_uses_client_slug(self) -> None:
+        self.assertEqual(slug("Acme S.A."), "acme-s-a")
+        self.assertEqual(slug("Ñandú/Dev"), "nandu-dev")
+        self.assertEqual(slug("¿?"), "cliente")
+        self.assertEqual(report_file_name("2026-10", "Sin cliente", "md"),
+                         "tempo-2026-10-sin-cliente.md")
+
+    def test_output_extension_defines_the_format(self) -> None:
+        self.assertEqual(output_format("x/horas.CSV", None), Ok("csv"))
+        self.assertEqual(output_format("horas.md", "md"), Ok("md"))
+        self.assertEqual(output_format("horas.md", "csv"), Err(FormatMismatch("horas.md", "csv")))
+        for path in ("horas.txt", "horas"):
+            with self.subTest(path=path):
+                self.assertEqual(output_format(path, None), Err(InvalidOutput(path)))
+
+
 class BuildAndRenderTest(unittest.TestCase):
     def setUp(self) -> None:
         self.rig = make_rig()
-        acme = ok(self.rig.tempo.add_client("Acme"))
-        self.web = ok(self.rig.tempo.add_project("web", acme.id, ""))
-        self.app = ok(self.rig.tempo.add_project("app", None, ""))
+        self.acme = ok(self.rig.tempo.add_client("Acme"))
+        other = ok(self.rig.tempo.add_client("Otro"))
         # Cruza el fin de mes: pertenece completa a septiembre.
-        closed(self.rig, self.web, at(9, 30, 22), at(10, 1, 1), "fix | urgente")
-        closed(self.rig, self.web, at(10, 2, 9), at(10, 2, 11), "carrito")
-        closed(self.rig, self.app, at(10, 3, 14), at(10, 3, 15, 30), "login")
+        closed(self.rig, self.acme, at(9, 30, 22), at(10, 1, 1), "fix | urgente")
+        closed(self.rig, self.acme, at(10, 2, 9), at(10, 2, 11), "carrito")
+        closed(self.rig, other, at(10, 3, 14), at(10, 3, 15, 30), "login")
         self.rig.clock.set(at(11, 9, 10))
 
-    def test_session_belongs_to_start_month(self) -> None:
-        sept = ok(self.rig.tempo.month_report("2026-09", None))
-        octo = ok(self.rig.tempo.month_report("2026-10", None))
+    def test_only_the_clients_sessions_by_start_month(self) -> None:
+        sept = ok(self.rig.tempo.month_report("2026-09", self.acme))
+        octo = ok(self.rig.tempo.month_report("2026-10", self.acme))
         self.assertEqual([r.description for r in sept.rows], ["fix | urgente"])
         self.assertEqual(sept.worked_s, 3 * HOUR)
-        self.assertEqual([r.description for r in octo.rows], ["carrito", "login"])
-
-    def test_summary_only_with_several_projects(self) -> None:
-        both = self.rig.tempo.report(at(10, 1, 0), at(11, 1, 0))
-        self.assertEqual([(p.project, p.worked_s) for p in both.summary],
-                         [("app", int(1.5 * HOUR)), ("web", 2 * HOUR)])
-        only_web = self.rig.tempo.report(at(10, 1, 0), at(11, 1, 0), [self.web])
-        self.assertEqual(only_web.summary, ())
+        self.assertEqual([r.description for r in octo.rows], ["carrito"])
 
     def test_terminal_groups_by_month(self) -> None:
-        text = render_to_text(TerminalRenderer(), self.rig.tempo.report(at(9, 1, 0), at(11, 1, 0)))
+        report = self.rig.tempo.report(at(9, 1, 0), at(11, 1, 0), self.acme)
+        text = render_to_text(TerminalRenderer(), report)
+        self.assertTrue(text.startswith("Cliente: Acme\n"))
         self.assertIn("── Septiembre 2026 ──", text)
         self.assertIn("── Octubre 2026 ──", text)
-        self.assertIn("Total del mes: 3h30m", text)
-        self.assertIn("Total: 6h30m", text)
+        self.assertIn("Total del mes: 2h", text)
+        self.assertIn("Total: 5h", text)
         self.assertIn("2026-09-30 22:00  2026-10-01 01:00", text)
 
     def test_terminal_truncates_description_to_width(self) -> None:
-        # Las otras columnas ocupan 77 caracteres: a la descripcion le quedan 10.
-        report = self.rig.tempo.report(at(9, 1, 0), at(10, 1, 0))
-        lines = render_to_text(TerminalRenderer(width=87), report).splitlines()
-        self.assertTrue(all(len(line) <= 87 for line in lines))
+        # Las otras columnas ocupan 67 caracteres: a la descripcion le quedan 10.
+        report = self.rig.tempo.report(at(9, 1, 0), at(10, 1, 0), self.acme)
+        lines = render_to_text(TerminalRenderer(width=77), report).splitlines()
+        self.assertTrue(all(len(line) <= 77 for line in lines))
         self.assertIn("fix | u...", next(line for line in lines if "2026-09-30" in line))
 
     def test_csv(self) -> None:
-        report = self.rig.tempo.report(at(9, 1, 0), at(10, 1, 0))
+        report = self.rig.tempo.report(at(9, 1, 0), at(10, 1, 0), self.acme)
         text = render_to_text(CsvRenderer(), report)
         self.assertEqual(text.split("\r\n"), [
-            "﻿id,proyecto,cliente,inicio,fin,horas_trabajadas,horas_pausa,descripcion",
-            "1,web,Acme,2026-09-30 22:00,2026-10-01 01:00,3.00,0.00,fix | urgente",
+            "\ufeffid,cliente,inicio,fin,horas_trabajadas,horas_pausa,descripcion",
+            "1,Acme,2026-09-30 22:00,2026-10-01 01:00,3.00,0.00,fix | urgente",
             "",
         ])
 
     def test_markdown(self) -> None:
-        text = render_to_text(MarkdownRenderer(), ok(self.rig.tempo.month_report("2026-10", None)))
-        self.assertIn("# Reporte de horas — Octubre 2026", text)
-        self.assertIn("- **Total del mes:** 3:30", text)
-        self.assertIn("## Resumen por proyecto", text)
-        self.assertIn("| app |  | 1 | 1:30 |", text)
-        sept = render_to_text(MarkdownRenderer(), ok(self.rig.tempo.month_report("2026-09", None)))
-        self.assertNotIn("## Resumen por proyecto", sept)
-        self.assertIn("fix \\| urgente", sept)
+        report = ok(self.rig.tempo.month_report("2026-09", self.acme))
+        text = render_to_text(MarkdownRenderer(), report)
+        self.assertIn("# Reporte de horas — Septiembre 2026", text)
+        self.assertIn("- **Cliente:** Acme", text)
+        self.assertIn("- **Total del mes:** 3:00", text)
+        self.assertNotIn("Proyecto", text)
+        self.assertIn("fix \\| urgente", text)
 
 
 class ExportTest(unittest.TestCase):
     def setUp(self) -> None:
         self.rig = make_rig()
-        self.web = ok(self.rig.tempo.add_project("web", None, ""))
-        closed(self.rig, self.web, at(10, 2, 9), at(10, 2, 11))
+        self.acme = ok(self.rig.tempo.add_client("Acme"))
+        closed(self.rig, self.acme, at(10, 2, 9), at(10, 2, 11))
         self.rig.clock.set(at(11, 9, 10))
 
+    def exports(self) -> list[tuple[str, int]]:
+        rows = self.rig.store._conn.execute("SELECT month, client_id FROM exports ORDER BY id")
+        return [(row["month"], row["client_id"]) for row in rows]
+
     def test_only_closed_months(self) -> None:
-        self.assertEqual(self.rig.tempo.export_month("2026-11", "csv"),
-                         Err(MonthNotClosed("2026-11")))
-        self.assertEqual(self.rig.tempo.export_month("2026-12", "csv"),
-                         Err(MonthNotClosed("2026-12")))
+        for month in ("2026-11", "2026-12"):
+            with self.subTest(month=month):
+                self.assertEqual(self.rig.tempo.export_month(month, self.acme.id, "csv", None),
+                                 Err(MonthNotClosed(month)))
 
     def test_open_session_blocks_export(self) -> None:
         rig = make_rig(at(10, 31, 23))
-        project = ok(rig.tempo.add_project("x", None, ""))
-        active = ok(rig.tempo.start(project.id, 24 * HOUR, "trabajo"))
+        client = ok(rig.tempo.add_client("x"))
+        active = ok(rig.tempo.start(client.id, 24 * HOUR, "trabajo"))
         rig.clock.set(at(11, 2, 10))
-        self.assertEqual(rig.tempo.export_month("2026-10", "md"),
+        self.assertEqual(rig.tempo.export_month("2026-10", client.id, "md", None),
                          Err(OpenSessionInMonth("2026-10", active.session.id)))
 
-    def test_empty_month(self) -> None:
-        self.assertEqual(self.rig.tempo.export_month("2026-09", "csv"), Err(EmptyMonth("2026-09")))
-        self.assertFalse(self.rig.tempo.is_month_locked("2026-09"))
+    def test_empty_month_writes_nothing(self) -> None:
+        self.assertEqual(self.rig.tempo.export_month("2026-09", self.acme.id, "csv", None),
+                         Err(EmptyMonth("2026-09")))
+        other = ok(self.rig.tempo.add_client("Otro"))
+        self.assertEqual(self.rig.tempo.export_month("2026-10", other.id, "csv", None),
+                         Err(EmptyMonth("2026-10")))
+        self.assertEqual((self.exports(), self.rig.saved.files), ([], {}))
 
-    def test_saved_export_locks_and_overwrites(self) -> None:
-        path = ok(self.rig.tempo.export_month("2026-10", "csv"))
-        self.assertEqual(path, Path("/reports/tempo-2026-10.csv"))
-        self.assertTrue(self.rig.tempo.is_month_locked("2026-10"))
-        self.assertEqual(ok(self.rig.tempo.export_month("2026-10", "csv")), path)
-        ok(self.rig.tempo.export_month("2026-10", "md"))
-        self.assertEqual(set(self.rig.saved.files),
-                         {path, Path("/reports/tempo-2026-10.md")})
+    def test_default_destination_overwrites_and_records_every_export(self) -> None:
+        path = ok(self.rig.tempo.export_month("2026-10", self.acme.id, "csv", None))
+        self.assertEqual(path, Path("/reports/tempo-2026-10-acme.csv"))
+        self.assertEqual(ok(self.rig.tempo.export_month("2026-10", self.acme.id, "csv", None)),
+                         path)
+        self.assertEqual(self.exports(), [("2026-10", self.acme.id)] * 2)
 
-    def test_filtered_export_does_not_lock_or_overwrite(self) -> None:
-        path = ok(self.rig.tempo.export_month_filtered("2026-10", "csv", [self.web], None))
-        self.assertEqual(path, Path("/cwd/tempo-2026-10.csv"))
-        self.assertFalse(self.rig.tempo.is_month_locked("2026-10"))
-        self.assertEqual(self.rig.tempo.export_month_filtered("2026-10", "csv", [self.web], None),
-                         Err(FileExists(path)))
-        other = ok(self.rig.tempo.export_month_filtered("2026-10", "csv", [self.web], "otro.csv"))
-        self.assertEqual(other, Path("/cwd/otro.csv"))
+    def test_output_overwrites(self) -> None:
+        self.rig.loose.files[Path("/cwd/horas.md")] = "viejo"
+        path = ok(self.rig.tempo.export_month("2026-10", self.acme.id, "md", "horas.md"))
+        self.assertEqual(path, Path("/cwd/horas.md"))
+        self.assertIn("Reporte de horas", self.rig.loose.files[path])
 
 
 class DiskReportStoreTest(unittest.TestCase):

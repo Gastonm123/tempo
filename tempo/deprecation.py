@@ -13,6 +13,9 @@ import warnings
 from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
+# Motivo comun de todo lo deprecado de proyectos.
+PROJECTS_DEPRECATED = "las sesiones se registran a un cliente; los proyectos ya no se usan"
+
 P = ParamSpec("P")
 R = TypeVar("R")
 

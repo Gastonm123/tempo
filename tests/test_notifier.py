@@ -9,7 +9,7 @@ from tests.helpers import HOUR, at, make_rig, ok
 class NotifierTest(unittest.TestCase):
     def setUp(self) -> None:
         self.rig = make_rig(at(11, 9, 10))
-        self.project = ok(self.rig.tempo.add_project("web", None, ""))
+        self.client = ok(self.rig.tempo.add_client("web"))
         self.alerter = RecordingAlerter()
 
     def notifier(self) -> Notifier:
@@ -26,7 +26,7 @@ class NotifierTest(unittest.TestCase):
     def test_expiry_alarm_once_silenced_and_rearmed_by_extend(self) -> None:
         notifier = self.notifier()
         self.assertIsNone(notifier.tick())  # sin sesion: espera sin limite
-        ok(self.rig.tempo.start(self.project.id, HOUR, "trabajo"))
+        ok(self.rig.tempo.start(self.client.id, HOUR, "trabajo"))
         self.assertEqual(notifier.tick(), HOUR)  # despierta justo al vencer
         self.advance(60)
         self.assertEqual(notifier.tick(), 300)  # despierta para cortar la alarma
@@ -50,7 +50,7 @@ class NotifierTest(unittest.TestCase):
 
     def test_stop_silences_alarm(self) -> None:
         notifier = self.notifier()
-        ok(self.rig.tempo.start(self.project.id, HOUR, "trabajo"))
+        ok(self.rig.tempo.start(self.client.id, HOUR, "trabajo"))
         notifier.tick()
         self.advance(60)
         notifier.tick()
@@ -59,13 +59,13 @@ class NotifierTest(unittest.TestCase):
         self.assertEqual(self.kinds(), ["alarm", "silence"])
 
     def test_no_alert_for_expiry_not_seen_coming(self) -> None:
-        ok(self.rig.tempo.start(self.project.id, HOUR, "trabajo"))
+        ok(self.rig.tempo.start(self.client.id, HOUR, "trabajo"))
         self.advance(90)
         self.notifier().tick()  # el proceso arranco con la sesion ya vencida
         self.assertEqual(self.alerter.events, [])
 
     def test_pause_reminders_at_30_and_60_minutes(self) -> None:
-        ok(self.rig.tempo.start(self.project.id, HOUR, "trabajo"))
+        ok(self.rig.tempo.start(self.client.id, HOUR, "trabajo"))
         ok(self.rig.tempo.pause())
         notifier = self.notifier()
         self.assertEqual(notifier.tick(), 30 * 60)
@@ -81,7 +81,7 @@ class NotifierTest(unittest.TestCase):
 
     def test_pause_reminders_after_restart(self) -> None:
         # Un proceso nuevo avisa una vez por los umbrales ya pasados y sigue con el proximo.
-        ok(self.rig.tempo.start(self.project.id, HOUR, "trabajo"))
+        ok(self.rig.tempo.start(self.client.id, HOUR, "trabajo"))
         ok(self.rig.tempo.pause())
         self.advance(40)
         notifier = self.notifier()

@@ -11,6 +11,7 @@ una escritura a medias que haya que deshacer.
 from __future__ import annotations
 
 import functools
+import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
@@ -20,6 +21,7 @@ from typing import Concatenate, Literal
 from tempo import sessions as calc
 from tempo.clock import Clock
 from tempo.db import Store
+from tempo.deprecation import PROJECTS_DEPRECATED, tempo_deprecated
 from tempo.models import Client, Project, Session
 from tempo.report import (
     CsvRenderer,
@@ -29,6 +31,7 @@ from tempo.report import (
     build_report,
     month_bounds,
     render_to_text,
+    slug,
 )
 from tempo.result import (
     AlreadyPaused,
@@ -41,9 +44,10 @@ from tempo.result import (
     EmptyMonth,
     Err,
     FileExists,
+    FormatMismatch,
     InvalidInterval,
     InvalidName,
-    MonthLocked,
+    InvalidOutput,
     MonthNotClosed,
     NoActiveSession,
     NotPaused,
@@ -63,11 +67,11 @@ from tempo.sessions import Interval, SessionState
 from tempo.store_files import ReportStore
 from tempo.supervisor import Supervisor
 
-type StartError = SessionAlreadyActive | ProjectNotFound | ProjectArchived | EmptyDescription
+type StartError = SessionAlreadyActive | ClientNotFound | ClientArchived | EmptyDescription
 type PauseError = NoActiveSession | AlreadyPaused | SessionExpired
-type EditError = (SessionNotFound | SessionIsActive | MonthLocked | InvalidInterval
-                  | ProjectNotFound | EmptyDescription)
-type DeleteError = SessionNotFound | MonthLocked
+type EditError = (SessionNotFound | SessionIsActive | InvalidInterval | ClientNotFound
+                  | EmptyDescription)
+type DeleteError = SessionNotFound
 type ExportError = MonthNotClosed | OpenSessionInMonth | EmptyMonth
 type Format = Literal["csv", "md"]
 
@@ -88,6 +92,25 @@ def clean_name(text: str) -> Result[str, InvalidName]:
 def clean_description(text: str) -> Result[str, EmptyDescription]:
     description = text.strip()
     return Ok(description) if description else Err(EmptyDescription())
+
+
+def output_format(
+    path: str, requested: Format | None
+) -> Result[Format, InvalidOutput | FormatMismatch]:
+    """Formato de un export a `path`: lo define la extension (.csv o .md). Si
+    ademas se pidio un formato, tiene que coincidir con ella."""
+    suffix = Path(path).suffix.lower()
+    if suffix not in (".csv", ".md"):
+        return Err(InvalidOutput(path))
+    fmt: Format = "csv" if suffix == ".csv" else "md"
+    if requested is not None and requested != fmt:
+        return Err(FormatMismatch(path, requested))
+    return Ok(fmt)
+
+
+def report_file_name(month: str, client: str, fmt: Format) -> str:
+    """Nombre del reporte guardado en reports/: tempo-AAAA-MM-<cliente>.<formato>."""
+    return f"tempo-{month}-{slug(client)}.{fmt}"
 
 
 def atomic_write[**P, T, E](
@@ -133,8 +156,9 @@ class Tempo:
         saved_reports: ReportStore,
         loose_reports: ReportStore,
     ) -> None:
-        """`saved_reports`: reportes guardados (reports/). `loose_reports`: exports
-        con --project, que no se guardan ni bloquean el mes (directorio actual)."""
+        """`saved_reports`: destino por defecto de los exports (reports/).
+        `loose_reports`: exports con una salida elegida, relativa al directorio
+        actual o absoluta."""
         self._store = store
         self._clock = clock
         self._supervisor = supervisor
@@ -205,19 +229,21 @@ class Tempo:
 
     @atomic_write
     def start(
-        self, project_id: int, duration_s: int, description: str
+        self, client_id: int, duration_s: int, description: str
     ) -> Result[ActiveStatus, StartError]:
-        project = self._store.get_project(project_id)
-        if project is None:
-            return Err(ProjectNotFound(str(project_id)))
-        if project.archived:
-            return Err(ProjectArchived(project.name))
+        # El esquema admite sessions.client_id NULL (ver la migracion
+        # 0003_sesiones_por_cliente); el cliente es obligatorio y se valida aca.
+        client = self._store.get_client(client_id)
+        if client is None:
+            return Err(ClientNotFound(str(client_id)))
+        if client.archived:
+            return Err(ClientArchived(client.name))
         match clean_description(description):
             case Err() as empty:
                 return empty
             case Ok(clean):
                 pass
-        added = self._store.add_session(project_id, clean, self._clock.now(), duration_s)
+        added = self._store.add_session(client_id, clean, self._clock.now(), duration_s)
         match added:
             case Err():
                 return added
@@ -267,7 +293,7 @@ class Tempo:
             self._store.add_closed_pause(session.id, active.state.expires_at, now)
         self._store.update_session(
             session.id,
-            project_id=session.project_id,
+            client_id=session.client_id,
             description=session.description,
             start_at=session.start_at,
             duration_s=session.duration_s + seconds,
@@ -303,7 +329,7 @@ class Tempo:
             self._store.close_pause(session.id, end)
         self._store.update_session(
             session.id,
-            project_id=session.project_id,
+            client_id=session.client_id,
             description=final_description,
             start_at=session.start_at,
             duration_s=session.duration_s,
@@ -316,20 +342,21 @@ class Tempo:
     # --- Sesiones pasadas ---------------------------------------------------
 
     def list_sessions(
-        self, since: datetime, project_ids: Sequence[int] | None = None, limit: int | None = None
+        self, since: datetime, client_id: int | None = None, limit: int | None = None
     ) -> list[Session]:
         until = self._clock.now() + timedelta(days=1)
-        return self._store.sessions_between(since, until, project_ids, limit)
+        return self._store.sessions_between(since, until, client_id, limit)
 
     def sessions_between(
-        self, start: datetime, end: datetime, project_ids: Sequence[int] | None = None
+        self, start: datetime, end: datetime, client_id: int | None = None
     ) -> list[Session]:
-        return self._store.sessions_between(start, end, project_ids)
+        return self._store.sessions_between(start, end, client_id)
 
     def get_session(self, session_id: int) -> Result[Session, SessionNotFound]:
         session = self._store.get_session(session_id)
         return Err(SessionNotFound(session_id)) if session is None else Ok(session)
 
+    @tempo_deprecated("los meses exportados ya no se bloquean")
     def is_month_locked(self, month: str) -> bool:
         return self._store.is_month_locked(month)
 
@@ -338,24 +365,23 @@ class Tempo:
         self,
         session_id: int,
         *,
-        project_id: int,
+        client_id: int,
         description: str,
         start_at: datetime,
         end_at: datetime,
     ) -> Result[Session, EditError]:
-        """Edita una sesion cerrada. El mes de origen y el de destino deben estar abiertos."""
+        """Edita una sesion cerrada. Puede quedar en un cliente archivado (por
+        ejemplo, al conservar el que ya tenia)."""
         session = self._store.get_session(session_id)
         if session is None:
             return Err(SessionNotFound(session_id))
         if session.is_open:
             return Err(SessionIsActive(session_id))
-        for month in (self.month_of(session.start_at), self.month_of(start_at)):
-            if self._store.is_month_locked(month):
-                return Err(MonthLocked(month))
         if end_at <= start_at:
             return Err(InvalidInterval(start_at, end_at))
-        if self._store.get_project(project_id) is None:
-            return Err(ProjectNotFound(str(project_id)))
+        # Cliente obligatorio aunque el esquema lo admita NULL (ver `start`).
+        if self._store.get_client(client_id) is None:
+            return Err(ClientNotFound(str(client_id)))
         match clean_description(description):
             case Err() as empty:
                 return empty
@@ -369,7 +395,7 @@ class Tempo:
         ]
         self._store.update_session(
             session_id,
-            project_id=project_id,
+            client_id=client_id,
             description=clean,
             start_at=start_at,
             duration_s=session.duration_s,
@@ -385,9 +411,6 @@ class Tempo:
         session = self._store.get_session(session_id)
         if session is None:
             return Err(SessionNotFound(session_id))
-        month = self.month_of(session.start_at)
-        if self._store.is_month_locked(month):
-            return Err(MonthLocked(month))
         self._store.delete_session(session_id)
         return Ok(None)
 
@@ -403,6 +426,10 @@ class Tempo:
         written = self._store.add_client(clean)
         return written
 
+    def get_client(self, client_id: int) -> Result[Client, ClientNotFound]:
+        client = self._store.get_client(client_id)
+        return Err(ClientNotFound(str(client_id))) if client is None else Ok(client)
+
     def find_client(self, name: str) -> Result[Client, ClientNotFound]:
         client = self._store.find_client(name.strip())
         return Err(ClientNotFound(name)) if client is None else Ok(client)
@@ -410,25 +437,22 @@ class Tempo:
     def list_clients(self, *, include_archived: bool = False) -> list[Client]:
         return self._store.list_clients(include_archived=include_archived)
 
+    @tempo_deprecated("los meses exportados ya no se bloquean")
     def client_locked_month(self, client_id: int) -> str | None:
-        """Primer mes exportado con sesiones de algun proyecto del cliente, incluidos
-        los archivados. None = el cliente se puede editar."""
-        projects = self._store.list_projects(include_archived=True, client_id=client_id)
-        if not projects:
-            return None
-        return self._locked_month([p.id for p in projects])
+        """Primer mes exportado con sesiones del cliente. None = ninguno."""
+        for month in self._store.exported_months():
+            start, end = month_bounds(month, self._tz)
+            if self._store.sessions_between(start, end, client_id, limit=1):
+                return month
+        return None
 
     @atomic_write
     def edit_client(
         self, client_id: int, name: str
-    ) -> Result[None, ClientNotFound | MonthLocked | InvalidName | ClientNameTaken]:
-        """Cambia el nombre. No procede si algun proyecto del cliente tiene sesiones en
-        un mes exportado: el reporte guardado dejaria de coincidir con la base."""
+    ) -> Result[None, ClientNotFound | InvalidName | ClientNameTaken]:
+        """Cambia el nombre."""
         if self._store.get_client(client_id) is None:
             return Err(ClientNotFound(str(client_id)))
-        locked = self.client_locked_month(client_id)
-        if locked is not None:
-            return Err(MonthLocked(locked))
         match clean_name(name):
             case Err() as invalid:
                 return invalid
@@ -437,21 +461,30 @@ class Tempo:
         written = self._store.rename_client(client_id, clean)
         return written
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def client_projects(self, client_id: int) -> list[Project]:
         """Proyectos activos de un cliente."""
         return self._store.list_projects(include_archived=False, client_id=client_id)
 
     @atomic_write
     def archive_client(
-        self, client_id: int, *, cascade: bool
+        self, client_id: int, *, cascade: bool | None = None
     ) -> Result[tuple[Project, ...], ClientNotFound | ClientArchived | ClientHasActiveProjects]:
-        """Archiva un cliente. Con cascade=True archiva tambien sus proyectos activos
-        y los devuelve; con cascade=False solo procede si no tiene proyectos activos."""
+        """Archiva solo el cliente y devuelve una tupla vacia.
+
+        `cascade` esta deprecado: con True archivaba tambien los proyectos activos
+        del cliente y los devolvia; con False fallaba si tenia proyectos activos.
+        """
         client = self._store.get_client(client_id)
         if client is None:
             return Err(ClientNotFound(str(client_id)))
         if client.archived:
             return Err(ClientArchived(client.name))
+        if cascade is None:
+            self._store.set_client_archived(client_id, True)
+            return Ok(())
+        warnings.warn(f"archive_client(cascade=...) esta deprecado: {PROJECTS_DEPRECATED}",
+                      DeprecationWarning, stacklevel=3)
         projects = tuple(self.client_projects(client_id))
         if projects and not cascade:
             return Err(ClientHasActiveProjects(tuple(p.name for p in projects)))
@@ -462,7 +495,7 @@ class Tempo:
 
     @atomic_write
     def unarchive_client(self, client_id: int) -> Result[None, ClientNotFound | ClientNotArchived]:
-        """Desarchiva solo el cliente; sus proyectos se desarchivan uno por uno."""
+        """Desarchiva el cliente."""
         client = self._store.get_client(client_id)
         if client is None:
             return Err(ClientNotFound(str(client_id)))
@@ -473,6 +506,7 @@ class Tempo:
 
     # --- Proyectos ----------------------------------------------------------
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     @atomic_write
     def add_project(
         self, name: str, client_id: int | None, description: str
@@ -491,10 +525,12 @@ class Tempo:
         written = self._store.add_project(clean, client_id, description.strip())
         return written
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def find_project(self, name: str) -> Result[Project, ProjectNotFound]:
         project = self._store.find_project(name.strip())
         return Err(ProjectNotFound(name)) if project is None else Ok(project)
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def find_projects(self, names: Sequence[str]) -> Result[list[Project], ProjectNotFound]:
         found: list[Project] = []
         for name in names:
@@ -505,33 +541,29 @@ class Tempo:
                     found.append(project)
         return Ok(found)
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def list_projects(self, *, include_archived: bool = False) -> list[Project]:
         return self._store.list_projects(include_archived=include_archived)
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def _locked_month(self, project_ids: Sequence[int]) -> str | None:
-        """Primer mes exportado con sesiones de esos proyectos. Los meses son en hora
-        local, por eso se recorren los limites de cada uno en vez de filtrar en SQL."""
-        for month in self._store.exported_months():
-            start, end = month_bounds(month, self._tz)
-            if self._store.sessions_between(start, end, project_ids, limit=1):
-                return month
-        return None
+        """Primer mes exportado con sesiones de esos proyectos. Ya no tiene
+        respuesta: las sesiones no guardan proyecto."""
+        raise NotImplementedError("las sesiones no guardan proyecto")
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def project_locked_month(self, project_id: int) -> str | None:
         """Primer mes exportado con sesiones del proyecto. None = se puede editar."""
         return self._locked_month([project_id])
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     @atomic_write
     def edit_project(
         self, project_id: int, *, name: str, description: str
-    ) -> Result[None, ProjectNotFound | MonthLocked | InvalidName | ProjectNameTaken]:
-        """Cambia nombre y descripcion; el cliente no cambia nunca. No procede si el
-        proyecto tiene sesiones en un mes exportado."""
+    ) -> Result[None, ProjectNotFound | InvalidName | ProjectNameTaken]:
+        """Cambia nombre y descripcion; el cliente no cambia nunca."""
         if self._store.get_project(project_id) is None:
             return Err(ProjectNotFound(str(project_id)))
-        locked = self.project_locked_month(project_id)
-        if locked is not None:
-            return Err(MonthLocked(locked))
         match clean_name(name):
             case Err() as invalid:
                 return invalid
@@ -541,6 +573,7 @@ class Tempo:
                                              description=description.strip())
         return updated
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     @atomic_write
     def archive_project(self, project_id: int) -> Result[None, ProjectNotFound | ProjectArchived]:
         project = self._store.get_project(project_id)
@@ -551,6 +584,7 @@ class Tempo:
         self._store.set_project_archived(project_id, True)
         return Ok(None)
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     @atomic_write
     def unarchive_project(
         self, project_id: int, *, with_client: bool
@@ -572,64 +606,71 @@ class Tempo:
 
     # --- Reportes -----------------------------------------------------------
 
-    def report(
-        self, start: datetime, end: datetime, projects: Sequence[Project] | None = None
-    ) -> Report:
-        """Reporte de las sesiones cerradas que empezaron en [start, end)."""
-        ids = None if projects is None else [p.id for p in projects]
+    def report(self, start: datetime, end: datetime, client: Client) -> Report:
+        """Reporte de las sesiones cerradas del cliente que empezaron en [start, end)."""
         return build_report(
-            self._store.sessions_between(start, end, ids),
+            self._store.sessions_between(start, end, client.id),
             tz=self._tz,
             generated_at=self._clock.now(),
-            projects=None if projects is None else [p.name for p in projects],
+            client=client.name,
         )
 
-    def month_report(
-        self, month: str, projects: Sequence[Project] | None
-    ) -> Result[Report, ExportError]:
-        """Reporte de un mes exportable: cerrado, sin sesiones abiertas y no vacio."""
+    def check_month_closed(self, month: str) -> Result[None, MonthNotClosed]:
+        """Solo se exportan meses terminados."""
         if month >= self.month_of(self._clock.now()):
             return Err(MonthNotClosed(month))
+        return Ok(None)
+
+    def month_report(self, month: str, client: Client) -> Result[Report, ExportError]:
+        """Reporte de un mes exportable del cliente: terminado, sin sesiones
+        abiertas y no vacio."""
+        match self.check_month_closed(month):
+            case Err() as open_month:
+                return open_month
+            case Ok():
+                pass
         start, end = month_bounds(month, self._tz)
-        ids = None if projects is None else [p.id for p in projects]
-        found = self._store.sessions_between(start, end, ids)
+        found = self._store.sessions_between(start, end, client.id)
         open_session = next((s for s in found if s.is_open), None)
         if open_session is not None:
             return Err(OpenSessionInMonth(month, open_session.id))
         if not found:
             return Err(EmptyMonth(month))
-        return Ok(self.report(start, end, projects))
+        return Ok(self.report(start, end, client))
 
     @atomic_write
-    def export_month(self, month: str, fmt: Format) -> Result[Path, ExportError]:
-        """Reporte guardado de todos los proyectos. Sobrescribe si ya existe y
-        bloquea el mes para ediciones."""
-        match self.month_report(month, None):
+    def export_month(
+        self, month: str, client_id: int, fmt: Format, output: str | None
+    ) -> Result[Path, ExportError | ClientNotFound]:
+        """Exporta el mes de un cliente y registra el export. Sin `output` va a
+        reports/ con `report_file_name`. Si el archivo existe, se sobrescribe."""
+        client = self._store.get_client(client_id)
+        if client is None:
+            return Err(ClientNotFound(str(client_id)))
+        match self.month_report(month, client):
             case Err() as failed:
                 return failed
             case Ok(report):
                 pass
         content = render_to_text(RENDERERS[fmt], report)
-        # El registro y el archivo van en la misma transaccion (@atomic_write): si escribir
-        # el archivo explota, el ROLLBACK descarta la fila y el mes no queda bloqueado.
-        self._store.add_export(month, self._clock.now())
-        saved = self._saved_reports.save(f"tempo-{month}.{fmt}", content, overwrite=True)
+        # El registro y el archivo van en la misma transaccion (@atomic_write): si
+        # escribir el archivo explota, el ROLLBACK descarta la fila.
+        self._store.add_export(month, client_id, self._clock.now())
+        if output is None:
+            saved = self._saved_reports.save(report_file_name(month, client.name, fmt), content,
+                                             overwrite=True)
+        else:
+            saved = self._loose_reports.save(output, content, overwrite=True)
         match saved:
             case Ok(path):
                 return Ok(path)
             case Err():
                 raise AssertionError("con overwrite=True no puede existir el archivo")
 
+    @tempo_deprecated(PROJECTS_DEPRECATED)
     def export_month_filtered(
         self, month: str, fmt: Format, projects: Sequence[Project], output: str | None
     ) -> Result[Path, ExportError | FileExists]:
-        """Export suelto de algunos proyectos: no se guarda ni bloquea el mes, y
-        nunca pisa un archivo existente."""
-        match self.month_report(month, projects):
-            case Err() as failed:
-                return failed
-            case Ok(report):
-                pass
-        name = output if output is not None else f"tempo-{month}.{fmt}"
-        return self._loose_reports.save(name, render_to_text(RENDERERS[fmt], report),
-                                        overwrite=False)
+        """Export suelto de algunos proyectos. Ya no tiene respuesta: las sesiones
+        no guardan proyecto."""
+        raise NotImplementedError("las sesiones no guardan proyecto")

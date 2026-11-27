@@ -17,6 +17,9 @@ class Client:
 
 @dataclass(frozen=True, slots=True)
 class Project:
+    """Deprecado: las sesiones se registran a un cliente. La tabla `projects`
+    se conserva, pero ya no se usa."""
+
     id: int
     name: str
     client_id: int | None
@@ -35,9 +38,10 @@ class Pause(Span):
 @dataclass(frozen=True, slots=True)
 class Session:
     id: int
-    project_id: int
-    project_name: str
-    client_name: str | None
+    # Siempre hay cliente: en el esquema la columna es opcional (ver la migracion
+    # 0003_sesiones_por_cliente), pero Tempo nunca escribe una sesion sin cliente.
+    client_id: int
+    client_name: str
     description: str
     start_at: datetime
     duration_s: int

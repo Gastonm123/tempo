@@ -170,6 +170,21 @@ class FileExists:
 
 
 @dataclass(frozen=True, slots=True)
+class InvalidOutput:
+    """La salida de un export no termina en .csv ni en .md."""
+
+    path: str
+
+
+@dataclass(frozen=True, slots=True)
+class FormatMismatch:
+    """La extension de la salida no coincide con el formato pedido."""
+
+    path: str
+    fmt: str
+
+
+@dataclass(frozen=True, slots=True)
 class AlertFailed:
     """No se pudo mostrar una notificacion (no es una falla del dominio)."""
 
@@ -204,5 +219,7 @@ type DomainError = (
     | OpenSessionInMonth
     | EmptyMonth
     | FileExists
+    | InvalidOutput
+    | FormatMismatch
 )
 """Todas las fallas esperables. La CLI las traduce a mensajes con un match exhaustivo."""

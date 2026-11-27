@@ -20,11 +20,12 @@ import tempo as tempo_package
 from tempo import durations
 from tempo.clock import SystemClock
 from tempo.config import Config
-from tempo.core import ActiveStatus, Format, Tempo
+from tempo.core import ActiveStatus, Format, Tempo, output_format
 from tempo.db import SqliteStore
+from tempo.deprecation import PROJECTS_DEPRECATED, tempo_deprecated
 from tempo.durations import format_duration, format_duration_up
 from tempo.models import Client, Project, Session
-from tempo.report import TerminalRenderer, parse_month, render_to_text, text_table
+from tempo.report import parse_month, text_table
 from tempo.result import (
     AlreadyPaused,
     ClientArchived,
@@ -37,11 +38,13 @@ from tempo.result import (
     EmptyMonth,
     Err,
     FileExists,
+    FormatMismatch,
     InvalidDate,
     InvalidDuration,
     InvalidInterval,
     InvalidMonth,
     InvalidName,
+    InvalidOutput,
     MonthLocked,
     MonthNotClosed,
     NoActiveSession,
@@ -63,7 +66,6 @@ from tempo.supervisor import ProcessSupervisor
 from tempo.terminal import Picked, PosixTerminal, Terminal, Typed, Validator
 
 DATE_TIME = "%Y-%m-%d %H:%M"
-DATE = "%Y-%m-%d"
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +167,11 @@ def message(error: DomainError) -> str:
         case EmptyMonth(month):
             return f"El mes {month} no tiene sesiones. No se creo ningun archivo."
         case FileExists(path):
-            return f"El archivo {path} ya existe. Usa -o para elegir otro nombre."
+            return f"El archivo {path} ya existe."
+        case InvalidOutput(path):
+            return f"La salida {path!r} tiene que terminar en .csv o .md."
+        case FormatMismatch(path, fmt):
+            return f"La salida {path!r} no coincide con el formato pedido (--{fmt})."
         case _:
             assert_never(error)
 
@@ -193,8 +199,7 @@ def parse_local(tempo: Tempo, text: str, fmt: str) -> Result[datetime, InvalidDa
 
 def describe_status(tempo: Tempo, active: ActiveStatus) -> list[str]:
     session, state = active.session, active.state
-    client = f" ({session.client_name})" if session.client_name else ""
-    lines = [("Proyecto", f"{session.project_name}{client}")]
+    lines = [("Cliente", session.client_name)]
     match state.kind:
         case "running":
             assert state.expires_at is not None
@@ -220,11 +225,7 @@ def align_fields(fields: Sequence[tuple[str, str]], indent: str = "") -> list[st
     return [f"{indent}{label + ':':<{width}}{value}" for label, value in fields]
 
 
-def write_block(term: Terminal, text: str) -> None:
-    for line in text.rstrip("\n").split("\n"):
-        term.write(line)
-
-
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def find_projects(tempo: Tempo, names: Sequence[str] | None) -> Result[list[Project] | None,
                                                                          ProjectNotFound]:
     if not names:
@@ -237,7 +238,7 @@ def find_projects(tempo: Tempo, names: Sequence[str] | None) -> Result[list[Proj
 
 @dataclass(frozen=True, slots=True)
 class NewClient:
-    """Cliente elegido con "Crear cliente": se crea junto con el proyecto."""
+    """Deprecado. Cliente elegido con "Crear cliente": se crea junto con el proyecto."""
 
     name: str
 
@@ -254,6 +255,7 @@ def description_error(text: str) -> DomainError | None:
     return EmptyDescription() if not text.strip() else None
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def project_name_error(app: Deps, text: str, current: Project | None = None) -> DomainError | None:
     """Nombre vacio o de otro proyecto (activo o archivado). `current` es el proyecto
     que se esta editando: conservar su propio nombre es valido."""
@@ -279,6 +281,7 @@ def client_name_error(app: Deps, text: str, current: Client | None = None) -> Do
             return None
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def pick_client(app: Deps) -> Result[Client | NewClient | None, DomainError] | None:
     """Elige el cliente de un proyecto nuevo. Ok(None) = sin cliente; None = el
     usuario cancelo."""
@@ -312,6 +315,7 @@ def pick_client(app: Deps) -> Result[Client | NewClient | None, DomainError] | N
                     return Ok(archived)
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def create_project(app: Deps, name: str) -> Result[Project, DomainError] | None:
     """Pide cliente y descripcion y crea el proyecto. None = el usuario cancelo."""
     match pick_client(app):
@@ -336,12 +340,14 @@ def create_project(app: Deps, name: str) -> Result[Project, DomainError] | None:
     return app.tempo.add_project(name, client_id, description)
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def new_project(app: Deps) -> Result[Project, DomainError] | None:
     name = app.terminal.text("Nombre del proyecto",
                              validate=as_validator(lambda t: project_name_error(app, t)))
     return create_project(app, name)
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def unarchive_project(app: Deps, project: Project) -> Result[None, DomainError] | None:
     """Desarchiva el proyecto; si su cliente tambien esta archivado, pregunta antes
     de desarchivarlo. None = el usuario cancelo."""
@@ -356,6 +362,7 @@ def unarchive_project(app: Deps, project: Project) -> Result[None, DomainError] 
             return other
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def reuse_archived_project(app: Deps, name: str) -> Result[Project, DomainError] | None:
     """Ofrece desarchivar el proyecto escrito por nombre. None = el usuario cancelo."""
     match app.tempo.find_project(name):
@@ -375,6 +382,7 @@ def reuse_archived_project(app: Deps, name: str) -> Result[Project, DomainError]
             return Ok(project)
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def pick_project(app: Deps, keep: Project | None = None) -> Result[Project, DomainError] | None:
     """Elige el proyecto de una sesion: uno activo, uno archivado escrito por nombre
     (ofrece desarchivarlo) o uno nuevo. Con `keep`, la primera opcion lo conserva.
@@ -400,6 +408,50 @@ def pick_project(app: Deps, keep: Project | None = None) -> Result[Project, Doma
             return reuse_archived_project(app, name)
 
 
+def new_client(app: Deps) -> Result[Client, DomainError]:
+    name = app.terminal.text("Nombre del cliente",
+                             validate=as_validator(lambda t: client_name_error(app, t)))
+    return app.tempo.add_client(name)
+
+
+def pick_session_client(app: Deps, keep: Client | None = None
+                        ) -> Result[Client, DomainError] | None:
+    """Elige el cliente de una sesion: uno activo, uno archivado escrito por nombre
+    (ofrece desarchivarlo) o uno nuevo. Con `keep`, la primera opcion lo conserva.
+    No hay opcion para omitirlo: toda sesion tiene cliente. None = el usuario cancelo."""
+    clients = app.tempo.list_clients()
+    every_name = [c.name for c in app.tempo.list_clients(include_archived=True)]
+    if not every_name:
+        app.terminal.write("Todavia no hay clientes; crea el primero.")
+        return new_client(app)
+    head = [] if keep is None else [f"Mantener {keep.name}"]
+    options = [*head, *(c.name for c in clients), "Crear cliente"]
+    match app.terminal.choose("Numero de cliente o nombre", options, title="Elige un cliente",
+                              names=every_name):
+        case Picked(index) if index == len(options) - 1:
+            return new_client(app)
+        case Picked(index) if index < len(head):
+            assert keep is not None
+            return Ok(keep)
+        case Picked(index):
+            return Ok(clients[index - len(head)])
+        case Typed(name):
+            # Los activos estan en la lista: un nombre escrito es de un archivado.
+            match app.tempo.find_client(name):
+                case Err() as missing:
+                    return missing
+                case Ok(archived):
+                    pass
+            if not app.terminal.confirm(f"El cliente {archived.name!r} esta archivado."
+                                        " ¿Desarchivarlo?"):
+                return None
+            match app.tempo.unarchive_client(archived.id):
+                case Err() as failed:
+                    return failed
+                case Ok():
+                    return Ok(archived)
+
+
 # --- Comandos de sesion -------------------------------------------------------
 
 
@@ -410,25 +462,24 @@ def cmd_start(app: Deps, args: argparse.Namespace) -> int:
             return fail(term, SessionAlreadyActive(active.session.id))
         case Err():
             pass
-    picked = pick_project(app)
+    picked = pick_session_client(app)
     if picked is None:
         term.write("Cancelado.")
         return 1
     match picked:
         case Err(error):
             return fail(term, error)
-        case Ok(project):
+        case Ok(client):
             pass
     seconds = term.duration("Duracion")
     description = term.text("Trabajo de esta sesion", validate=as_validator(description_error))
-    match tempo.start(project.id, seconds, description):
+    match tempo.start(client.id, seconds, description):
         case Err(error):
             return fail(term, error)
         case Ok(active):
             assert active.state.expires_at is not None
-            client = f" ({project.client_name})" if project.client_name else ""
             term.write("Sesion iniciada.")
-            for line in align_fields([("Proyecto", f"{project.name}{client}"),
+            for line in align_fields([("Cliente", client.name),
                                       ("Duracion", format_duration(seconds)),
                                       ("Vence", f"{tempo.local(active.state.expires_at):%H:%M}")],
                                      indent="  "):
@@ -500,27 +551,31 @@ def cmd_stop(app: Deps, args: argparse.Namespace) -> int:
 # --- Sesiones pasadas ---------------------------------------------------------
 
 
-SESSION_HEADERS = ("Id", "Proyecto", "Inicio", "Fin", "Trabajado", "Trabajo realizado")
+SESSION_HEADERS = ("Id", "Cliente", "Inicio", "Fin", "Trabajado", "Trabajo realizado")
 
 
 def session_table(tempo: Tempo, sessions: Sequence[Session], width: int) -> list[str]:
     def cells(session: Session) -> list[str]:
         end = "en curso" if session.end_at is None else when(tempo, session.end_at)
-        return [str(session.id), session.project_name, when(tempo, session.start_at), end,
+        return [str(session.id), session.client_name, when(tempo, session.start_at), end,
                 format_duration(tempo.worked_s(session)), session.description]
     return text_table(SESSION_HEADERS, [cells(s) for s in sessions], {0, 4}, width)
 
 
 def cmd_list(app: Deps, args: argparse.Namespace) -> int:
     term, tempo = app.terminal, app.tempo
-    match find_projects(tempo, args.project):
-        case Err(error):
-            return fail(term, error)
-        case Ok(projects):
-            pass
+    if args.project:
+        term.error("--project esta deprecado y se ignora: las sesiones se registran a un"
+                   " cliente. Usa --client.")
+    client_id = None
+    if args.client is not None:
+        match tempo.find_client(args.client):
+            case Err(error):
+                return fail(term, error)
+            case Ok(client):
+                client_id = client.id
     days = args.days if args.days is not None else app.list_days
-    ids = None if projects is None else [p.id for p in projects]
-    found = tempo.list_sessions(tempo.now() - timedelta(days=days), ids, args.limit)
+    found = tempo.list_sessions(tempo.now() - timedelta(days=days), client_id, args.limit)
     if not found:
         term.write(f"No hay sesiones en los ultimos {days} dias.")
         return 0
@@ -550,10 +605,7 @@ def cmd_edit(app: Deps, args: argparse.Namespace) -> int:
             pass
     if session.end_at is None:
         return fail(term, SessionIsActive(session.id))
-    month = tempo.month_of(session.start_at)
-    if tempo.is_month_locked(month):
-        return fail(term, MonthLocked(month))
-    match tempo.find_project(session.project_name):
+    match tempo.get_client(session.client_id):
         case Err(error):
             return fail(term, error)
         case Ok(current):
@@ -561,13 +613,13 @@ def cmd_edit(app: Deps, args: argparse.Namespace) -> int:
     for line in session_table(tempo, [session], term.width()):
         term.write(line)
     term.write("Enter conserva el valor actual.")
-    match pick_project(app, keep=current):
+    match pick_session_client(app, keep=current):
         case None:
             term.write("Cancelado.")
             return 1
         case Err(error):
             return fail(term, error)
-        case Ok(project):
+        case Ok(client):
             pass
     description = term.text("Trabajo realizado", default=session.description,
                             validate=as_validator(description_error))
@@ -576,9 +628,8 @@ def cmd_edit(app: Deps, args: argparse.Namespace) -> int:
         match parse_local(tempo, text, DATE_TIME):
             case Err():
                 return "Fecha invalida. Usa AAAA-MM-DD HH:MM."
-            case Ok(moment):
-                target = tempo.month_of(moment)
-                return message(MonthLocked(target)) if tempo.is_month_locked(target) else None
+            case Ok():
+                return None
 
     start = parse_validated(tempo, term.text("Inicio (AAAA-MM-DD HH:MM)",
                                              default=when(tempo, session.start_at),
@@ -594,7 +645,7 @@ def cmd_edit(app: Deps, args: argparse.Namespace) -> int:
     end = parse_validated(tempo, term.text("Fin (AAAA-MM-DD HH:MM)",
                                            default=when(tempo, session.end_at),
                                            validate=end_problem))
-    match tempo.edit_session(session.id, project_id=project.id, description=description,
+    match tempo.edit_session(session.id, client_id=client.id, description=description,
                              start_at=start, end_at=end):
         case Err(error):
             return fail(term, error)
@@ -613,9 +664,6 @@ def cmd_delete(app: Deps, args: argparse.Namespace) -> int:
             return fail(term, error)
         case Ok(session):
             pass
-    month = tempo.month_of(session.start_at)
-    if tempo.is_month_locked(month):
-        return fail(term, MonthLocked(month))
     for line in session_table(tempo, [session], term.width()):
         term.write(line)
     if not term.confirm(f"¿Borrar la sesion #{session.id}?"):
@@ -632,6 +680,7 @@ def cmd_delete(app: Deps, args: argparse.Namespace) -> int:
 # --- Proyectos ----------------------------------------------------------------
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def select_project(app: Deps, name: str | None, *, archived: bool
                    ) -> Result[Project, DomainError] | None:
     """Proyecto sobre el que actua un comando: el del argumento o uno elegido de la
@@ -651,6 +700,7 @@ def select_project(app: Deps, name: str | None, *, archived: bool
             return app.tempo.find_project(typed)
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def cmd_project_add(app: Deps, args: argparse.Namespace) -> int:
     invalid = project_name_error(app, args.name)
     if invalid is not None:
@@ -666,6 +716,7 @@ def cmd_project_add(app: Deps, args: argparse.Namespace) -> int:
             return 0
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def cmd_project_list(app: Deps, args: argparse.Namespace) -> int:
     projects = app.tempo.list_projects(include_archived=args.archived)
     if not projects:
@@ -679,6 +730,7 @@ def cmd_project_list(app: Deps, args: argparse.Namespace) -> int:
     return 0
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def cmd_project_edit(app: Deps, args: argparse.Namespace) -> int:
     term = app.terminal
     match select_project(app, args.name, archived=False):
@@ -689,9 +741,6 @@ def cmd_project_edit(app: Deps, args: argparse.Namespace) -> int:
             return fail(term, error)
         case Ok(project):
             pass
-    locked = app.tempo.project_locked_month(project.id)
-    if locked is not None:
-        return fail(term, MonthLocked(locked))
     term.write("Enter conserva el valor actual.")
     term.write(f"Cliente: {project.client_name or '(sin cliente)'}")
     name = term.text("Nombre", default=project.name,
@@ -705,6 +754,7 @@ def cmd_project_edit(app: Deps, args: argparse.Namespace) -> int:
             return 0
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def cmd_project_archive(app: Deps, args: argparse.Namespace) -> int:
     term = app.terminal
     match select_project(app, args.name, archived=False):
@@ -723,6 +773,7 @@ def cmd_project_archive(app: Deps, args: argparse.Namespace) -> int:
             return 0
 
 
+@tempo_deprecated(PROJECTS_DEPRECATED)
 def cmd_project_unarchive(app: Deps, args: argparse.Namespace) -> int:
     term = app.terminal
     match select_project(app, args.name, archived=True):
@@ -794,9 +845,6 @@ def cmd_client_edit(app: Deps, args: argparse.Namespace) -> int:
             return fail(term, error)
         case Ok(client):
             pass
-    locked = app.tempo.client_locked_month(client.id)
-    if locked is not None:
-        return fail(term, MonthLocked(locked))
     term.write("Enter conserva el valor actual.")
     name = term.text("Nombre", default=client.name,
                      validate=as_validator(lambda t: client_name_error(app, t, client)))
@@ -818,13 +866,7 @@ def cmd_client_archive(app: Deps, args: argparse.Namespace) -> int:
             return fail(term, error)
         case Ok(client):
             pass
-    projects = app.tempo.client_projects(client.id)
-    if projects:
-        names = ", ".join(p.name for p in projects)
-        if not term.confirm(f"Se van a archivar tambien sus proyectos: {names}. ¿Continuar?"):
-            term.write("Cancelado.")
-            return 1
-    match app.tempo.archive_client(client.id, cascade=bool(projects)):
+    match app.tempo.archive_client(client.id):
         case Err(error):
             return fail(term, error)
         case Ok():
@@ -846,71 +888,144 @@ def cmd_client_unarchive(app: Deps, args: argparse.Namespace) -> int:
         case Err(error):
             return fail(term, error)
         case Ok():
-            term.write(f"Cliente {client.name!r} desarchivado. Sus proyectos siguen archivados:"
-                       " desarchivalos con `tempo project unarchive`.")
+            term.write(f"Cliente {client.name!r} desarchivado.")
             return 0
 
 
 # --- Reportes -----------------------------------------------------------------
 
 
+@tempo_deprecated("reemplazado por tempo export")
 def cmd_report(app: Deps, args: argparse.Namespace) -> int:
-    term, tempo = app.terminal, app.tempo
-    # mypy fija el tipo de `error` en el primer `case Err(error)` y rechazaria los
-    # siguientes, que capturan otros tipos de falla: se declara con el tipo comun.
-    error: DomainError
-    match find_projects(tempo, args.project):
-        case Err(error):
-            return fail(term, error)
-        case Ok(projects):
-            pass
-    if args.month is not None:
-        return export(app, args, projects)
-    if args.from_date is not None:
-        match parse_local(tempo, args.from_date, DATE):
-            case Err(error):
-                return fail(term, error)
-            case Ok(start):
-                pass
-        end = tempo.now() + timedelta(days=1)
-        if args.to_date is not None:
-            match parse_local(tempo, args.to_date, DATE):
-                case Err(error):
-                    return fail(term, error)
-                case Ok(last_day):
-                    end = last_day + timedelta(days=1)  # --to incluye ese dia
-    else:
-        days = args.days if args.days is not None else app.report_days
-        start, end = tempo.now() - timedelta(days=days), tempo.now() + timedelta(days=1)
-    report = tempo.report(start, end, projects)
-    write_block(term, render_to_text(TerminalRenderer(term.width()), report))
-    return 0
+    """Mostraba el reporte de un periodo o exportaba un mes de algunos proyectos.
+    Ya no tiene respuesta: las sesiones no guardan proyecto."""
+    raise NotImplementedError("las sesiones no guardan proyecto")
 
 
+@tempo_deprecated("reemplazado por tempo export")
 def export(app: Deps, args: argparse.Namespace, projects: list[Project] | None) -> int:
+    """Exportaba un mes de todos los proyectos o de algunos. Ya no tiene
+    respuesta: las sesiones no guardan proyecto."""
+    raise NotImplementedError("las sesiones no guardan proyecto")
+
+
+def previous_month(tempo: Tempo) -> str:
+    first_day = tempo.local(tempo.now()).replace(day=1)
+    return (first_day - timedelta(days=1)).strftime("%Y-%m")
+
+
+def ask_month(app: Deps) -> str:
+    """Pide un mes terminado; Enter elige el mes anterior."""
+    tempo = app.tempo
+    default = previous_month(tempo)
+
+    def problem(text: str) -> str | None:
+        match parse_month(text, tempo.local(tempo.now())):
+            case Err(invalid):
+                return message(invalid)
+            case Ok(month):
+                match tempo.check_month_closed(month):
+                    case Err(open_month):
+                        return message(open_month)
+                    case Ok():
+                        return None
+
+    answer = app.terminal.text(f"Mes (10 o AAAA-MM) [{default}]", default=default,
+                               validate=problem)
+    match parse_month(answer, tempo.local(tempo.now())):
+        case Ok(month):
+            return month
+        case Err():
+            raise AssertionError(f"respuesta sin validar: {answer!r}")
+
+
+def pick_export_client(app: Deps) -> Result[Client, ClientNotFound]:
+    """Elige entre todos los clientes, activos y archivados."""
+    clients = app.tempo.list_clients(include_archived=True)
+    # La migracion 0003_sesiones_por_cliente crea "Sin cliente" y los clientes no
+    # se borran: siempre hay al menos uno.
+    assert clients
+    match app.terminal.choose("Numero de cliente o nombre", [c.name for c in clients],
+                              title="Elige un cliente"):
+        case Picked(index):
+            return Ok(clients[index])
+        case Typed(name):
+            return app.tempo.find_client(name)
+
+
+def ask_format(app: Deps) -> Format:
+    formats: list[tuple[str, Format]] = [("CSV", "csv"), ("Markdown", "md")]
+    match app.terminal.choose("Numero de formato", [label for label, _ in formats],
+                              title="Elige un formato"):
+        case Picked(index):
+            return formats[index][1]
+        case Typed():
+            raise AssertionError("la lista de formatos no acepta nombres sueltos")
+
+
+def cmd_export(app: Deps, args: argparse.Namespace) -> int:
+    """Exporta el mes de un cliente. Lo que no llega por argumento se pregunta,
+    en este orden: mes, cliente y formato."""
     term, tempo = app.terminal, app.tempo
     # mypy fija el tipo de `error` en el primer `case Err(error)` y rechazaria los
     # siguientes, que capturan otros tipos de falla: se declara con el tipo comun.
     error: DomainError
-    match parse_month(args.month, tempo.local(tempo.now())):
-        case Err(error):
-            return fail(term, error)
-        case Ok(month):
-            pass
-    fmt: Format = "csv" if args.csv else "md"
-    if projects is None:
-        match tempo.export_month(month, fmt):
+    fmt: Format | None = "csv" if args.csv else "md" if args.md else None
+    if args.output is not None:
+        match output_format(args.output, fmt):
             case Err(error):
                 return fail(term, error)
-            case Ok(path):
-                term.write(f"Reporte guardado en {path}. El mes {month} quedo bloqueado.")
-                return 0
-    match tempo.export_month_filtered(month, fmt, projects, args.output):
+            case Ok(fmt):
+                pass
+    if args.month is None:
+        month = ask_month(app)
+    else:
+        match parse_month(args.month, tempo.local(tempo.now())):
+            case Err(error):
+                return fail(term, error)
+            case Ok(month):
+                pass
+    match tempo.check_month_closed(month):
+        case Err(error):
+            return fail(term, error)
+        case Ok():
+            pass
+    if args.client is None:
+        picked = pick_export_client(app)
+    else:
+        picked = tempo.find_client(args.client)
+    match picked:
+        case Err(error):
+            return fail(term, error)
+        case Ok(client):
+            pass
+    # Sesion abierta o mes vacio se informan antes de preguntar el formato.
+    match tempo.month_report(month, client):
+        case Err(error):
+            return fail(term, error)
+        case Ok():
+            pass
+    if fmt is None:
+        fmt = ask_format(app)
+    match tempo.export_month(month, client.id, fmt, args.output):
         case Err(error):
             return fail(term, error)
         case Ok(path):
             term.write(f"Reporte guardado en {path}.")
             return 0
+
+
+def deprecated_command(text: str) -> Callable[[Deps, argparse.Namespace], int]:
+    """Comando deprecado: sigue existiendo, avisa y no hace nada (sale con 1)."""
+    def handler(app: Deps, args: argparse.Namespace) -> int:
+        app.terminal.error(text)
+        return 1
+    return handler
+
+
+REPORT_DEPRECATED = "`tempo report` esta deprecado y no hace nada; usa `tempo export`."
+PROJECT_DEPRECATED = ("`tempo project` esta deprecado y no hace nada: las sesiones se registran"
+                      " a un cliente (`tempo client`).")
 
 
 # --- Argumentos ---------------------------------------------------------------
@@ -955,8 +1070,9 @@ def positive_int(text: str) -> int:
 
 
 def build_parser(list_days: int, report_days: int) -> argparse.ArgumentParser:
-    """`list_days` y `report_days` son los valores por defecto de --days, que se
-    muestran en la ayuda."""
+    """`list_days` es el valor por defecto de `list --days`, que se muestra en la
+    ayuda. `report_days` era el de `report --days` y ya no se usa: `tempo report`
+    esta deprecado."""
     translate_argparse()
     parser = argparse.ArgumentParser(prog="tempo", description="Gestor de sesiones de trabajo.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMANDO")
@@ -979,8 +1095,9 @@ def build_parser(list_days: int, report_days: int) -> argparse.ArgumentParser:
     add("stop", cmd_stop, "terminar la sesion activa")
 
     listing = add("list", cmd_list, "listar sesiones")
+    listing.add_argument("--client", metavar="NOMBRE", help="solo las sesiones de ese cliente")
     listing.add_argument("--project", action="append", metavar="NOMBRE",
-                         help="filtrar por proyecto (repetible)")
+                         help="deprecado: se ignora")
     listing.add_argument("--days", type=positive_int, metavar="DIAS",
                          help=f"dias hacia atras (por defecto {list_days})")
     listing.add_argument("--limit", type=positive_int, metavar="CANTIDAD",
@@ -991,19 +1108,18 @@ def build_parser(list_days: int, report_days: int) -> argparse.ArgumentParser:
     add("delete", cmd_delete, "borrar una sesion").add_argument(
         "id", type=int, metavar="ID", help=session_id)
 
-    project = add("project", lambda app, args: 0, "gestionar proyectos")
+    # Deprecado: los subcomandos se siguen aceptando, avisan y no hacen nada.
+    project_stub = deprecated_command(PROJECT_DEPRECATED)
+    project = add("project", project_stub, "deprecado: las sesiones se registran a un cliente")
     project_cmds = project.add_subparsers(dest="action", required=True, metavar="ACCION")
     project_name = "nombre del proyecto; sin nombre muestra la lista"
-    add("add", cmd_project_add, "crear un proyecto", project_cmds).add_argument(
+    add("add", project_stub, "deprecado", project_cmds).add_argument(
         "name", metavar="NOMBRE", help="nombre del proyecto")
-    add("list", cmd_project_list, "listar proyectos", project_cmds).add_argument(
+    add("list", project_stub, "deprecado", project_cmds).add_argument(
         "--archived", action="store_true", help="incluir archivados")
-    add("edit", cmd_project_edit, "editar nombre y descripcion de un proyecto",
-        project_cmds).add_argument("name", nargs="?", metavar="NOMBRE", help=project_name)
-    add("archive", cmd_project_archive, "archivar un proyecto", project_cmds).add_argument(
-        "name", nargs="?", metavar="NOMBRE", help=project_name)
-    add("unarchive", cmd_project_unarchive, "desarchivar un proyecto",
-        project_cmds).add_argument("name", nargs="?", metavar="NOMBRE", help=project_name)
+    for action in ("edit", "archive", "unarchive"):
+        add(action, project_stub, "deprecado", project_cmds).add_argument(
+            "name", nargs="?", metavar="NOMBRE", help=project_name)
 
     client = add("client", lambda app, args: 0, "gestionar clientes")
     client_cmds = client.add_subparsers(dest="action", required=True, metavar="ACCION")
@@ -1014,29 +1130,30 @@ def build_parser(list_days: int, report_days: int) -> argparse.ArgumentParser:
         "--archived", action="store_true", help="incluir archivados")
     add("edit", cmd_client_edit, "editar el nombre de un cliente",
         client_cmds).add_argument("name", nargs="?", metavar="NOMBRE", help=client_name)
-    add("archive", cmd_client_archive, "archivar un cliente y sus proyectos",
+    add("archive", cmd_client_archive, "archivar un cliente",
         client_cmds).add_argument("name", nargs="?", metavar="NOMBRE", help=client_name)
     add("unarchive", cmd_client_unarchive, "desarchivar un cliente",
         client_cmds).add_argument("name", nargs="?", metavar="NOMBRE", help=client_name)
 
-    report = add("report", cmd_report, "reporte de horas")
-    report.add_argument("--project", action="append", metavar="NOMBRE",
-                        help="filtrar por proyecto (repetible)")
-    report.add_argument("--days", type=positive_int, metavar="DIAS",
-                        help=f"dias hacia atras (por defecto {report_days})")
-    report.add_argument("--from", dest="from_date", metavar="AAAA-MM-DD",
-                        help="desde ese dia, inclusive")
-    report.add_argument("--to", dest="to_date", metavar="AAAA-MM-DD",
-                        help="hasta ese dia, inclusive (requiere --from)")
-    report.add_argument("--month", metavar="MES", help="exportar un mes: 10 o AAAA-MM")
-    formats = report.add_mutually_exclusive_group()
-    formats.add_argument("--csv", action="store_true", help="exportar en CSV")
-    formats.add_argument("--md", action="store_true", help="exportar en Markdown")
-    report.add_argument("-o", dest="output", metavar="SALIDA",
-                        help="archivo de salida (solo con --project)")
+    # Deprecado: acepta cualquier argumento (ver `main`), avisa y no hace nada.
+    report = add("report", deprecated_command(REPORT_DEPRECATED),
+                 "deprecado: usa `tempo export`")
+    report.set_defaults(accepts_anything=True)
+
+    exporting = add("export", cmd_export,
+                    "exportar el mes de un cliente; lo que falte se pregunta")
+    exporting.add_argument("--month", metavar="MES", help="mes terminado: 10 o AAAA-MM")
+    exporting.add_argument("--client", metavar="NOMBRE", help="cliente")
+    formats = exporting.add_mutually_exclusive_group()
+    formats.add_argument("--csv", action="store_true", help="formato CSV")
+    formats.add_argument("--md", action="store_true", help="formato Markdown")
+    exporting.add_argument("--output", metavar="ARCHIVO",
+                           help="ruta de salida terminada en .csv o .md (por defecto,"
+                                " en reports/)")
     return parser
 
 
+@tempo_deprecated("reemplazado por tempo export")
 def validate_report_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Combinaciones de opciones de `report` que argparse no puede expresar solo."""
     exporting = args.month is not None
@@ -1061,9 +1178,9 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
         parser = build_parser(config.list_days, config.report_days)
     else:
         parser = build_parser(deps.list_days, deps.report_days)
-    args = parser.parse_args(argv)
-    if args.command == "report":
-        validate_report_args(args.command_parser, args)
+    args, extra = parser.parse_known_args(argv)
+    if extra and not getattr(args, "accepts_anything", False):
+        args.command_parser.error(ARGPARSE_TEXTS["unrecognized arguments: %s"] % " ".join(extra))
     if config is not None:
         config.home.mkdir(parents=True, exist_ok=True)
         deps = build_deps(config)

@@ -58,12 +58,34 @@ class MigrateTest(unittest.TestCase):
     def test_legacy_database_keeps_its_data(self) -> None:
         conn = connect()
         conn.executescript(LEGACY_SCHEMA)
-        conn.execute("INSERT INTO projects(name) VALUES ('web')")
-        conn.execute("INSERT INTO sessions(project_id, start_at, duration_s)"
-                     " VALUES (1, '2026-11-09T13:00:00+00:00', 3600)")
+        conn.execute("INSERT INTO clients(name) VALUES ('Acme')")
+        conn.execute("INSERT INTO projects(name, client_id) VALUES ('web', 1)")
+        conn.execute("INSERT INTO projects(name) VALUES ('suelto')")
+        for project_id in (1, 2):
+            conn.execute("INSERT INTO sessions(project_id, start_at, duration_s, end_at)"
+                         " VALUES (?, '2026-11-09T13:00:00+00:00', 3600,"
+                         " '2026-11-09T14:00:00+00:00')", (project_id,))
+        conn.execute("INSERT INTO pauses(session_id, start_at, end_at)"
+                     " VALUES (1, '2026-11-09T13:10:00+00:00', '2026-11-09T13:20:00+00:00')")
+        conn.execute("INSERT INTO exports(month, exported_at)"
+                     " VALUES ('2026-10', '2026-11-01T12:00:00+00:00')")
         migrate(conn)
         self.assertEqual(applied(conn), [name for name, _ in available()])
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 1)
+        # Cada sesion toma el cliente de su proyecto; la del proyecto sin cliente va a
+        # "Sin cliente". Las pausas siguen apuntando a su sesion.
+        sessions = conn.execute("SELECT s.id, c.name FROM sessions s"
+                                " JOIN clients c ON c.id = s.client_id ORDER BY s.id").fetchall()
+        self.assertEqual(sessions, [(1, "Acme"), (2, "Sin cliente")])
+        self.assertEqual(conn.execute("SELECT session_id FROM pauses").fetchall(), [(1,)])
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+        self.assertNotIn("project_id", columns)
+        exports = conn.execute("SELECT month, client_id, timestamp FROM exports").fetchall()
+        self.assertEqual(exports, [("2026-10", None, "2026-11-01T12:00:00+00:00")])
+
+    def test_new_database_has_the_fallback_client(self) -> None:
+        conn = connect()
+        migrate(conn)
+        self.assertEqual(conn.execute("SELECT name FROM clients").fetchall(), [("Sin cliente",)])
 
     def test_second_run_applies_nothing(self) -> None:
         conn = connect()
