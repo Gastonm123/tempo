@@ -111,7 +111,7 @@ class ReportStore(Protocol):
     def save(self, name: str, content: str, *, overwrite: bool) -> Result[Path, FileExists]: ...
 ```
 
-`name` es relativo al directorio del store; una ruta absoluta lo reemplaza. Con `overwrite=False`, un archivo existente da `FileExists` y no se escribe nada.
+`name` es relativo al directorio del store; una ruta absoluta lo reemplaza. Con `overwrite=False`, un archivo existente da `FileExists` y no se escribe nada. `Tempo.export_month` siempre llama con `overwrite=True`.
 
 `DiskReportStore(directory)` resuelve la ruta, crea los directorios, escribe en UTF-8 con `newline=""` y usa el modo `"x"` cuando no debe sobrescribir. `MemoryReportStore(directory)` guarda en el diccionario `files: dict[Path, str]`.
 
@@ -135,6 +135,6 @@ No es una interfaz, es un dato: `@dataclass(frozen=True, slots=True)`.
 | `pause_reminders` | `(30 min, 1 h)` |
 | `alarm_duration` | 5 min |
 | `list_days` | 7 |
-| `report_days` | 30 |
+| `report_days` | 30; ya no se usa (era el `--days` de `tempo report`, deprecado) |
 
 Propiedades derivadas: `db_path`, `pid_path`, `lock_path`, `reports_dir`. `Config.from_env(env)` es la única lectura del entorno en todo el programa; `cli.main` la llama una vez y reparte a cada pieza solo el valor que necesita.

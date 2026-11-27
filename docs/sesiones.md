@@ -1,6 +1,6 @@
 # Sesiones
 
-Una sesión es una fila de `sessions` (proyecto, descripción, `start_at`, `duration_s`, `end_at`) más sus filas de `pauses`. `duration_s` es la duración **planificada**; el tiempo trabajado nunca se guarda, se deriva. `end_at IS NULL` significa sesión abierta, y el índice parcial `one_active` garantiza que haya como máximo una.
+Una sesión es una fila de `sessions` (cliente, descripción, `start_at`, `duration_s`, `end_at`) más sus filas de `pauses`. `duration_s` es la duración **planificada**; el tiempo trabajado nunca se guarda, se deriva. `end_at IS NULL` significa sesión abierta, y el índice parcial `one_active` garantiza que haya como máximo una.
 
 ## Modelo de tiempo
 
@@ -63,16 +63,16 @@ stateDiagram-v2
 
 Todas siguen el mismo patrón, dentro de una única transacción `BEGIN IMMEDIATE` (`@atomic_write`): leer el estado con `store.active_session()` y `session_state`, validar, escribir y releer el resultado. Después del `COMMIT`, y solo si el resultado es `Ok`, se llama a `supervisor.sync()`. Las validaciones se evalúan en el orden en que aparecen en las tablas.
 
-### `start(project_id, duration_s, description) -> Result[ActiveStatus, StartError]`
+### `start(client_id, duration_s, description) -> Result[ActiveStatus, StartError]`
 
 | Falla | Condición |
 |---|---|
-| `ProjectNotFound(str(project_id))` | el proyecto no existe |
-| `ProjectArchived(nombre)` | el proyecto está archivado |
+| `ClientNotFound(str(client_id))` | el cliente no existe |
+| `ClientArchived(nombre)` | el cliente está archivado |
 | `EmptyDescription()` | la descripción queda vacía después de `strip()` |
 | `SessionAlreadyActive(id_activa)` | el `INSERT` viola `one_active` |
 
-Escribe `start_at = clock.now()` y `description.strip()`. La sesión activa se detecta en el `INSERT` y no antes: `SqliteStore.add_session` traduce el `IntegrityError` de `one_active`. `duration_s` debe ser positiva (`CHECK (duration_s > 0)`); la CLI lo garantiza con `durations.parse`.
+Escribe `start_at = clock.now()` y `description.strip()`. El cliente es obligatorio aunque `sessions.client_id` admita `NULL` en el esquema (ver [persistencia](api/persistencia.md#esquema)). La sesión activa se detecta en el `INSERT` y no antes: `SqliteStore.add_session` traduce el `IntegrityError` de `one_active`. `duration_s` debe ser positiva (`CHECK (duration_s > 0)`); la CLI lo garantiza con `durations.parse`.
 
 ### `pause() -> Result[ActiveStatus, PauseError]`
 
@@ -120,18 +120,17 @@ La validación y la escritura de cada operación corren en una sola transacción
 
 ## Sesiones cerradas
 
-### `edit_session(id, *, project_id, description, start_at, end_at) -> Result[Session, EditError]`
+### `edit_session(id, *, client_id, description, start_at, end_at) -> Result[Session, EditError]`
 
 | Falla | Condición |
 |---|---|
 | `SessionNotFound(id)` | no existe |
 | `SessionIsActive(id)` | está abierta; se maneja con `pause`, `extend` y `stop` |
-| `MonthLocked(mes)` | el mes local del inicio original está bloqueado; después, el del inicio nuevo |
 | `InvalidInterval(start, end)` | `end_at <= start_at` |
-| `ProjectNotFound(str(project_id))` | el proyecto no existe (archivado está permitido) |
+| `ClientNotFound(str(client_id))` | el cliente no existe (archivado está permitido) |
 | `EmptyDescription()` | la descripción queda vacía después de `strip()` |
 
-En una transacción reemplaza proyecto, descripción, inicio y fin, y reescribe las pausas recortadas al intervalo nuevo:
+En una transacción reemplaza cliente, descripción, inicio y fin, y reescribe las pausas recortadas al intervalo nuevo:
 
 ```
 pausa' = [max(inicio_p, start_at), min(fin_p, end_at)]   para toda pausa con fin_p > start_at y inicio_p < end_at
@@ -139,30 +138,26 @@ pausa' = [max(inicio_p, start_at), min(fin_p, end_at)]   para toda pausa con fin
 
 Las que quedan afuera se descartan. `duration_s` no cambia: es la duración planificada.
 
-La CLI verifica el bloqueo del mes antes de preguntar, elige el proyecto con la lista de `start` (con `Mantener` como primera opción) y pide los demás campos con el valor actual como default (fechas `AAAA-MM-DD HH:MM`, hora local). Valida cada respuesta al ingresarla: descripción no vacía, fecha bien escrita, inicio en un mes no bloqueado y fin posterior al inicio. Si otro proceso modifica la sesión mientras la persona responde, la edición lo pisa: es un [riesgo aceptado](api/persistencia.md#riesgo-aceptado-edición-concurrente).
+Exportar un mes no impide editar sus sesiones. La CLI elige el cliente con la lista de `start` (con `Mantener` como primera opción) y pide los demás campos con el valor actual como default (fechas `AAAA-MM-DD HH:MM`, hora local). Valida cada respuesta al ingresarla: descripción no vacía, fecha bien escrita y fin posterior al inicio. Si otro proceso modifica la sesión mientras la persona responde, la edición lo pisa: es un [riesgo aceptado](api/persistencia.md#riesgo-aceptado-edición-concurrente).
 
-### `delete_session(id) -> Result[None, SessionNotFound | MonthLocked]`
+### `delete_session(id) -> Result[None, SessionNotFound]`
 
-Borra la sesión; sus pausas caen por `ON DELETE CASCADE`. El bloqueo se evalúa sobre el mes local del inicio. No distingue sesiones abiertas: borrar la activa la descarta. La CLI muestra la sesión en una tabla con encabezados y pide confirmación (default: no).
+Borra la sesión; sus pausas caen por `ON DELETE CASCADE`. No distingue sesiones abiertas: borrar la activa la descarta. La CLI muestra la sesión en una tabla con encabezados y pide confirmación (default: no).
 
-## Proyectos, clientes y archivado
+## Clientes y archivado
 
-Un proyecto tiene nombre único, descripción y un cliente opcional (`client_id NULL`). El cliente se fija al crear el proyecto: el trigger `project_client_immutable` aborta cualquier `UPDATE` de `client_id`, y la API no ofrece la operación. Los nombres se normalizan con `strip()`; vacíos dan `InvalidName`, repetidos `ProjectNameTaken` o `ClientNameTaken`. La unicidad distingue mayúsculas (`COLLATE BINARY`).
+Un cliente tiene nombre único. Los nombres se normalizan con `strip()`; vacíos dan `InvalidName` y repetidos `ClientNameTaken`. La unicidad distingue mayúsculas (`COLLATE BINARY`). Siempre existe al menos uno: la migración `0003_sesiones_por_cliente` crea "Sin cliente", que es un cliente común (se puede renombrar y archivar), y los clientes no se borran.
 
-Renombrar clientes y proyectos está permitido aunque aparezcan en meses exportados: el bloqueo protege las horas, no los nombres. Un re-export muestra el nombre nuevo.
+Renombrar un cliente está permitido aunque tenga meses exportados; un re-export muestra el nombre nuevo.
 
-Archivar oculta de las listas de selección (`start`, elección de cliente al crear un proyecto, `project list` y `client list` sin `--archived`). Las sesiones siguen en `list` y en los reportes, y una sesión abierta de un proyecto archivado sigue su curso hasta el `stop`.
+Archivar oculta el cliente de la lista de `start` y de `client list` sin `--archived`. Sus sesiones siguen en `list` y se pueden exportar (la lista de `export` incluye los archivados), y una sesión abierta de un cliente archivado sigue su curso hasta el `stop`.
 
 | Operación | Validación | Efecto |
 |---|---|---|
-| `archive_project(id)` | `ProjectNotFound`; `ProjectArchived` si ya está archivado | marca el proyecto |
-| `archive_client(id, cascade=False)` | `ClientNotFound`; `ClientArchived` si ya está archivado; `ClientHasActiveProjects(nombres)` si tiene proyectos activos | marca el cliente |
-| `archive_client(id, cascade=True)` | `ClientNotFound`; `ClientArchived` | en una transacción archiva sus proyectos activos y el cliente; devuelve los proyectos afectados |
-| `unarchive_client(id)` | `ClientNotFound`; `ClientNotArchived` si está activo | desarchiva solo el cliente |
-| `unarchive_project(id, with_client=False)` | `ProjectNotFound`; `ProjectNotArchived` si está activo; `ClientArchived(nombre)` si el cliente está archivado | desarchiva el proyecto |
-| `unarchive_project(id, with_client=True)` | `ProjectNotFound`; `ProjectNotArchived` | desarchiva cliente y proyecto en una transacción |
-| `add_project(nombre, client_id, desc)` | `InvalidName`; `ClientNotFound`; `ClientArchived`; `ProjectNameTaken` | crea el proyecto |
+| `archive_client(id)` | `ClientNotFound`; `ClientArchived` si ya está archivado | marca el cliente |
+| `unarchive_client(id)` | `ClientNotFound`; `ClientNotArchived` si está activo | desarchiva el cliente |
+| `add_client(nombre)` | `InvalidName`; `ClientNameTaken` | crea el cliente |
 
-`unarchive_client` no desarchiva proyectos porque no hay registro de cuáles se archivaron en cascada y cuáles ya estaban archivados.
+En `start` y `edit`, escribir el nombre de un cliente archivado ofrece desarchivarlo; responder que no cancela.
 
-La CLI consulta antes de decidir: `client archive` lista los proyectos activos y llama con `cascade=True` solo si se confirma; `project unarchive` y `start` (al elegir un proyecto archivado por nombre) preguntan si desarchivar también el cliente. En `start`, escribir el nombre de un cliente archivado al crear un proyecto ofrece desarchivarlo; responder que no cancela.
+Los proyectos están deprecados: la tabla `projects` sigue en la base y las operaciones de `Tempo` sobre proyectos siguen existiendo con `@tempo_deprecated`, pero ningún comando las usa (ver [arquitectura](arquitectura.md#deprecación)).

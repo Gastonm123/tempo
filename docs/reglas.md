@@ -10,7 +10,8 @@ Cada regla indica dónde se hace cumplir. Las que valida la base son invariantes
 | A lo sumo una pausa abierta por sesión | base: índice parcial `one_open_pause` | `AlreadyPaused` (validado antes en `Tempo`) |
 | `duration_s > 0` | base: `CHECK`; entrada: `durations.parse` | `InvalidDuration` |
 | `end_at >= start_at` en sesiones y pausas | base: `CHECK` | `InvalidInterval` en `edit` (validado antes en `Tempo` y en la CLI) |
-| No se inicia en un proyecto archivado | `Tempo.start` | `ProjectArchived` |
+| Toda sesión tiene cliente | `Tempo.start`, `Tempo.edit_session` (la columna admite `NULL`, ver [persistencia](api/persistencia.md#esquema)) | `ClientNotFound` |
+| No se inicia en un cliente archivado | `Tempo.start` | `ClientArchived` |
 | El trabajo realizado no es vacío (después de `strip()`) | `Tempo.start`, `Tempo.stop`, `Tempo.edit_session`; entrada: la CLI repregunta | `EmptyDescription` |
 | No se pausa una sesión vencida | `Tempo.pause` | `SessionExpired` |
 | Una sesión vencida queda detenida; el fin registrado es el vencimiento | `sessions.effective_end` | — |
@@ -21,35 +22,30 @@ Cada regla indica dónde se hace cumplir. Las que valida la base son invariantes
 
 Duraciones válidas: `^\s*(\d+\s*h)?\s*(\d+\s*m)?\s*$`, sin distinguir mayúsculas, con al menos una de las dos partes, horas antes que minutos y total mayor a cero. `1h`, `90m`, `1h30m` y `1h 30m` son válidas; `90`, `1.5h`, `30m1h` y `0m` no.
 
-## Proyectos y clientes
+## Clientes
 
 | Regla | Dónde | Falla |
 |---|---|---|
 | Nombres no vacíos (después de `strip()`) | `Tempo`; entrada: la CLI repregunta | `InvalidName` |
-| Nombres únicos, distinguiendo mayúsculas | base: `UNIQUE`; entrada: la CLI repregunta | `ProjectNameTaken`, `ClientNameTaken` |
-| El cliente de un proyecto no cambia | base: trigger `project_client_immutable`; la API no ofrece la operación | `IntegrityError` |
-| El cliente es opcional | base: `client_id` admite `NULL` | — |
-| No se crea un proyecto para un cliente archivado | `Tempo.add_project` | `ClientArchived` |
-| Archivar un cliente con proyectos activos requiere `cascade=True` | `Tempo.archive_client` | `ClientHasActiveProjects` |
-| Desarchivar un proyecto de un cliente archivado requiere `with_client=True` | `Tempo.unarchive_project` | `ClientArchived` |
-| Desarchivar un cliente no desarchiva sus proyectos | `Tempo.unarchive_client` | — |
-| No se archiva algo archivado ni se desarchiva algo activo | `Tempo.archive_*`, `Tempo.unarchive_*` | `ProjectArchived`, `ClientArchived`, `ProjectNotArchived`, `ClientNotArchived` |
-| No se edita un proyecto con sesiones en un mes exportado | `Tempo.edit_project` | `MonthLocked` |
-| No se edita un cliente si alguno de sus proyectos (activos o archivados) tiene sesiones en un mes exportado | `Tempo.edit_client` | `MonthLocked` |
+| Nombres únicos, distinguiendo mayúsculas | base: `UNIQUE`; entrada: la CLI repregunta | `ClientNameTaken` |
+| Siempre existe al menos un cliente | migración `0003_sesiones_por_cliente` crea "Sin cliente"; los clientes no se borran | — |
+| Archivar un cliente no toca sus sesiones | `Tempo.archive_client` | — |
+| No se archiva algo archivado ni se desarchiva algo activo | `Tempo.archive_client`, `Tempo.unarchive_client` | `ClientArchived`, `ClientNotArchived` |
 
-## Meses exportados
+Los proyectos están deprecados: la tabla `projects` y su trigger `project_client_immutable` siguen en la base, pero ningún comando los usa.
+
+## Exportación
 
 | Regla | Dónde | Falla |
 |---|---|---|
-| Solo se exportan meses terminados | `Tempo.month_report` | `MonthNotClosed` |
-| No se exporta un mes con una sesión abierta que empezó en él | `Tempo.month_report` | `OpenSessionInMonth` |
-| No se exporta un mes vacío | `Tempo.month_report` | `EmptyMonth` |
-| Un reporte guardado bloquea el mes | `exports` + `Tempo.export_month` | — |
-| Con el mes bloqueado no se edita ni se borra una sesión que empezó en él | `Tempo.edit_session`, `Tempo.delete_session` | `MonthLocked` |
-| Tampoco se mueve una sesión hacia un mes bloqueado | `Tempo.edit_session` | `MonthLocked` |
-| No hay forma de desbloquear un mes | — | — |
-| Un reporte guardado se sobrescribe al reexportar | `DiskReportStore`, `overwrite=True` | — |
-| Un export con `--project` nunca pisa un archivo | `DiskReportStore`, modo `"x"` | `FileExists` |
+| Un export es de un mes y un cliente | `Tempo.export_month` | `ClientNotFound` |
+| Solo se exportan meses terminados | `Tempo.check_month_closed`; entrada: la CLI repregunta el mes | `MonthNotClosed` |
+| No se exporta un mes con una sesión abierta del cliente que empezó en él | `Tempo.month_report` | `OpenSessionInMonth` |
+| No se exporta un mes sin sesiones del cliente | `Tempo.month_report` | `EmptyMonth` |
+| Cada export queda registrado en `exports`, aunque se repita el mes | `Tempo.export_month` | — |
+| Exportar no bloquea nada: las sesiones y los clientes se siguen pudiendo editar | — | — |
+| El archivo de destino se sobrescribe si existe | `DiskReportStore`, `overwrite=True` | — |
+| `--output` termina en `.csv` o `.md`, y la extensión define el formato | `core.output_format` | `InvalidOutput`, `FormatMismatch` |
 
 ## Avisos
 
@@ -63,10 +59,6 @@ Duraciones válidas: `^\s*(\d+\s*h)?\s*(\d+\s*m)?\s*$`, sin distinguir mayúscul
 
 ## Opciones de la CLI
 
-Validadas en `validate_report_args` (salida con código 2, con el uso de `tempo report`):
-
-- `--month` exige `--csv` o `--md`, que son excluyentes; `--csv`/`--md` sin `--month` es un error.
-- `-o` solo junto con `--month` y `--project`.
-- `--month` no se combina con `--days`, `--from` ni `--to`.
-- `--days` no se combina con `--from`/`--to`; `--to` exige `--from`.
-- `--days` y `--limit` deben ser enteros positivos.
+- `export`: `--csv` y `--md` son excluyentes (código 2). `--output` con una extensión que no es `.csv` ni `.md`, o que no coincide con `--csv`/`--md`, sale con 1 antes de preguntar nada.
+- `list`: `--days` y `--limit` deben ser enteros positivos; `--project` está deprecado y se ignora con un aviso.
+- Un argumento desconocido es un error (código 2), salvo en `tempo report`, que está deprecado y acepta cualquiera.

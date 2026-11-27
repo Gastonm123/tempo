@@ -40,11 +40,11 @@ Las reglas que salen de la tabla:
 Textos:
 
 ```
-Sesión terminada   Se cumplió el tiempo de web (1h30m). Usá tempo extend para seguir o tempo stop para cerrarla.
-Pausa larga        La sesión de web lleva 1h pausada. Usá tempo resume para seguir.
+Sesión terminada   Se cumplió el tiempo de Acme SRL (1h30m). Usá tempo extend para seguir o tempo stop para cerrarla.
+Pausa larga        La sesión de Acme SRL lleva 1h pausada. Usá tempo resume para seguir.
 ```
 
-El título no repite el nombre de la aplicación: con la aplicación registrada en Windows, el encabezado del toast ya muestra "tempo".
+El nombre es el del cliente de la sesión. El título no repite el nombre de la aplicación: con la aplicación registrada en Windows, el encabezado del toast ya muestra "tempo".
 
 `run` duerme con `clock.wait(wake, timeout)`. Con `SystemClock` es `Event.wait`, que el handler de `SIGHUP` interrumpe al hacer `wake.set()`; el `tick` siguiente lee el estado nuevo. Si la señal llega entre el `wait` y el `clear()` se pierde, pero da igual: el loop hace `tick` inmediatamente después y la escritura que motivó la señal ya está commiteada.
 
@@ -52,7 +52,7 @@ Una falla del alerter (aviso, alarma o corte) no interrumpe el loop: se escribe 
 
 ## `ProcessSupervisor`
 
-`supervisor.sync()` se llama en dos momentos: al inicio de cada comando de la CLI, a través de `Tempo.ensure_notifier()`, y después de cada operación de `Tempo` que escribe (15 en total: sesiones, edición, borrado, clientes, proyectos y exportación). Lo primero relanza un proceso caído aunque el comando sea una lectura (`status`, `list`, `report`); lo segundo hace que relea la base apenas cambia. En un comando que escribe, el proceso recibe dos `SIGHUP`, lo que solo cuesta un `tick` extra.
+`supervisor.sync()` se llama en dos momentos: al inicio de cada comando de la CLI, a través de `Tempo.ensure_notifier()`, y después de cada operación de `Tempo` que escribe (sesiones, edición, borrado, clientes y exportación). Lo primero relanza un proceso caído aunque el comando sea una lectura (`status`, `list`); lo segundo hace que relea la base apenas cambia. En un comando que escribe, el proceso recibe dos `SIGHUP`, lo que solo cuesta un `tick` extra.
 
 ```
 sync():
@@ -91,7 +91,7 @@ os.posix_spawn(
 - `setsid=True` crea una sesión nueva sin terminal de control: cerrar la terminal no le manda `SIGHUP` y Ctrl+C no le llega.
 - `posix_spawn` en lugar de `subprocess.Popen`: el proceso es desacoplado a propósito, y un `Popen` descartado con el hijo vivo emite `ResourceWarning`. Además `Popen` no permite fijar la máscara de señales del hijo.
 
-**La carrera del arranque.** La acción por defecto de `SIGHUP` es terminar el proceso. `tempo start` escribe varias veces seguidas (crear cliente, crear proyecto, iniciar la sesión), y el segundo `sync()` puede mandar la señal antes de que el intérprete del hijo haya instalado el handler. Por eso el hijo nace con `SIGHUP` bloqueada (`setsigmask`). `serve_notifier` instala el handler y recién después la desbloquea con `pthread_sigmask(SIG_UNBLOCK, {SIGHUP})`: una señal que haya llegado durante el arranque queda pendiente y se entrega al handler en ese momento. `test_sighup_reloads_without_terminating` reproduce el caso mandando la señal inmediatamente después del lanzamiento, y falla si se quita `setsigmask`.
+**La carrera del arranque.** La acción por defecto de `SIGHUP` es terminar el proceso. `tempo start` puede escribir dos veces seguidas (crear cliente, iniciar la sesión), y el segundo `sync()` puede mandar la señal antes de que el intérprete del hijo haya instalado el handler. Por eso el hijo nace con `SIGHUP` bloqueada (`setsigmask`). `serve_notifier` instala el handler y recién después la desbloquea con `pthread_sigmask(SIG_UNBLOCK, {SIGHUP})`: una señal que haya llegado durante el arranque queda pendiente y se entrega al handler en ese momento. `test_sighup_reloads_without_terminating` reproduce el caso mandando la señal inmediatamente después del lanzamiento, y falla si se quita `setsigmask`.
 
 ### Limitaciones
 

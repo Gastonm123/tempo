@@ -8,20 +8,20 @@ Tempo(
     clock: Clock,
     supervisor: Supervisor,
     *,
-    saved_reports: ReportStore,   # reportes guardados: bloquean el mes
-    loose_reports: ReportStore,   # exports con --project
+    saved_reports: ReportStore,   # destino por defecto de los exports (reports/)
+    loose_reports: ReportStore,   # exports con --output
 )
 ```
 
 Contrato:
 
-- No pregunta ni imprime. Las decisiones del usuario son parámetros obligatorios de solo palabra clave (`cascade`, `with_client`).
+- No pregunta ni imprime. Las decisiones del usuario llegan como parámetros (el cliente de una sesión, el destino de un export).
 - Las fallas esperables se devuelven como `Err` con un tipo concreto. Ver la tabla al final.
 - Cada operación que escribe corre completa, validación incluida, en una transacción `BEGIN IMMEDIATE` (`@atomic_write`) y valida antes de la primera escritura. Ver [concurrencia](persistencia.md#concurrencia).
 - Después de cada operación que escribe llama a `supervisor.sync()`, para que el proceso de aviso relea la base. Las lecturas no lo llaman; para eso está `ensure_notifier()`.
 - La hora local es la zona del reloj inyectado (`clock.now().tzinfo`), no la del sistema. En los tests eso hace los resultados independientes de la máquina.
 
-Los detalles de comportamiento de cada operación están en [sesiones.md](../sesiones.md) y [reportes.md](../reportes.md); acá van las firmas y lo que devuelven.
+Los detalles de comportamiento de cada operación están en [sesiones.md](../sesiones.md) y [reportes.md](../reportes.md); acá van las firmas y lo que devuelven. Lo marcado como deprecado lleva `@tempo_deprecated` y el código vivo no lo llama (ver [arquitectura](../arquitectura.md#deprecación)).
 
 ## Proceso de aviso
 
@@ -51,7 +51,7 @@ class ActiveStatus:
 | Método | Ok | Err |
 |---|---|---|
 | `status()` | `ActiveStatus` | `NoActiveSession` |
-| `start(project_id, duration_s, description)` | `ActiveStatus` | `ProjectNotFound`, `ProjectArchived`, `EmptyDescription`, `SessionAlreadyActive` |
+| `start(client_id, duration_s, description)` | `ActiveStatus` | `ClientNotFound`, `ClientArchived`, `EmptyDescription`, `SessionAlreadyActive` |
 | `pause()` | `ActiveStatus` | `NoActiveSession`, `SessionExpired`, `AlreadyPaused` |
 | `resume()` | `ActiveStatus` | `NoActiveSession`, `NotPaused` |
 | `extend(seconds)` | `ActiveStatus` | `NoActiveSession` |
@@ -61,27 +61,32 @@ class ActiveStatus:
 
 | Método | Ok | Err |
 |---|---|---|
-| `list_sessions(since, project_ids=None, limit=None)` | `list[Session]` con inicio en `[since, ahora + 1 d)` | — |
-| `sessions_between(start, end, project_ids=None)` | `list[Session]` | — |
+| `list_sessions(since, client_id=None, limit=None)` | `list[Session]` con inicio en `[since, ahora + 1 d)` | — |
+| `sessions_between(start, end, client_id=None)` | `list[Session]` | — |
 | `get_session(id)` | `Session` | `SessionNotFound` |
-| `is_month_locked(month)` | `bool` | — |
-| `edit_session(id, *, project_id, description, start_at, end_at)` | `Session` | `SessionNotFound`, `SessionIsActive`, `MonthLocked`, `InvalidInterval`, `ProjectNotFound`, `EmptyDescription` |
-| `delete_session(id)` | `None` | `SessionNotFound`, `MonthLocked` |
+| `edit_session(id, *, client_id, description, start_at, end_at)` | `Session` | `SessionNotFound`, `SessionIsActive`, `InvalidInterval`, `ClientNotFound`, `EmptyDescription` |
+| `delete_session(id)` | `None` | `SessionNotFound` |
+| `is_month_locked(month)` | deprecado | — |
 
 ## Clientes
 
 | Método | Ok | Err |
 |---|---|---|
 | `add_client(name)` | `Client` | `InvalidName`, `ClientNameTaken` |
+| `get_client(id)` | `Client` | `ClientNotFound` |
 | `find_client(name)` | `Client` (incluye archivados) | `ClientNotFound` |
 | `list_clients(*, include_archived=False)` | `list[Client]` | — |
-| `client_locked_month(id)` | `str \| None`: primer mes exportado con sesiones de algún proyecto del cliente, incluidos los archivados | — |
-| `edit_client(id, name)` | `None` | `ClientNotFound`, `MonthLocked`, `InvalidName`, `ClientNameTaken` |
-| `client_projects(id)` | `list[Project]` activos | — |
-| `archive_client(id, *, cascade)` | `tuple[Project, ...]` archivados en cascada | `ClientNotFound`, `ClientArchived`, `ClientHasActiveProjects` |
+| `edit_client(id, name)` | `None` | `ClientNotFound`, `InvalidName`, `ClientNameTaken` |
+| `archive_client(id)` | `()` | `ClientNotFound`, `ClientArchived` |
 | `unarchive_client(id)` | `None` | `ClientNotFound`, `ClientNotArchived` |
+| `client_locked_month(id)` | deprecado | — |
+| `client_projects(id)` | deprecado | — |
 
-## Proyectos
+`archive_client(id, cascade=...)` está deprecado: con `cascade` archivaba también los proyectos activos del cliente y los devolvía, o fallaba con `ClientHasActiveProjects`.
+
+## Proyectos (deprecados)
+
+Todos llevan `@tempo_deprecated`. `project_locked_month` lanza `NotImplementedError`, porque las sesiones ya no guardan proyecto.
 
 | Método | Ok | Err |
 |---|---|---|
@@ -90,7 +95,7 @@ class ActiveStatus:
 | `find_projects(names)` | `list[Project]` en el orden pedido | `ProjectNotFound` del primero que falte |
 | `list_projects(*, include_archived=False)` | `list[Project]` | — |
 | `project_locked_month(id)` | `str \| None`: primer mes exportado con sesiones del proyecto | — |
-| `edit_project(id, *, name, description)` | `None` | `ProjectNotFound`, `MonthLocked`, `InvalidName`, `ProjectNameTaken` |
+| `edit_project(id, *, name, description)` | `None` | `ProjectNotFound`, `InvalidName`, `ProjectNameTaken` |
 | `archive_project(id)` | `None` | `ProjectNotFound`, `ProjectArchived` |
 | `unarchive_project(id, *, with_client)` | `None` | `ProjectNotFound`, `ProjectNotArchived`, `ClientArchived` |
 
@@ -98,12 +103,13 @@ class ActiveStatus:
 
 | Método | Ok | Err |
 |---|---|---|
-| `report(start, end, projects=None)` | `Report` de las sesiones cerradas con inicio en `[start, end)` | — |
-| `month_report(month, projects)` | `Report` del mes | `MonthNotClosed`, `OpenSessionInMonth`, `EmptyMonth` |
-| `export_month(month, fmt)` | `Path` del reporte guardado | las de `month_report` |
-| `export_month_filtered(month, fmt, projects, output)` | `Path` del archivo creado | las de `month_report`, `FileExists` |
+| `report(start, end, client)` | `Report` de las sesiones cerradas del cliente con inicio en `[start, end)` | — |
+| `check_month_closed(month)` | `None` | `MonthNotClosed` |
+| `month_report(month, client)` | `Report` del mes | `MonthNotClosed`, `OpenSessionInMonth`, `EmptyMonth` |
+| `export_month(month, client_id, fmt, output)` | `Path` del archivo escrito | `ClientNotFound`, las de `month_report` |
+| `export_month_filtered(...)` | deprecado; lanza `NotImplementedError` | — |
 
-`fmt` es `Literal["csv", "md"]`. `output=None` usa `tempo-AAAA-MM.<fmt>`.
+`fmt` es `Literal["csv", "md"]`. `output=None` escribe `reports/tempo-AAAA-MM-<cliente>.<fmt>` (`core.report_file_name`); con una ruta, escribe ahí. En los dos casos se sobrescribe. `core.output_format(path, requested)` deduce el formato de la extensión de `output` y da `InvalidOutput` o `FormatMismatch`.
 
 ## Fallas
 
@@ -126,17 +132,19 @@ Todas son dataclasses `frozen` en `result.py`; `DomainError` es su unión.
 | `NotPaused` | — | |
 | `SessionExpired` | `expired_at` | pausa sobre una sesión vencida |
 | `ProjectNotFound` | `name` (o el id como texto) | |
-| `ProjectArchived` | `name` | iniciar en un proyecto archivado o archivarlo de nuevo |
+| `ProjectArchived` | `name` | archivar de nuevo un proyecto (deprecado) |
 | `ProjectNotArchived` | `name` | desarchivar un proyecto activo |
 | `ClientNotFound` | `name` (o el id como texto) | |
-| `ClientArchived` | `name` | |
+| `ClientArchived` | `name` | iniciar en un cliente archivado o archivarlo de nuevo |
 | `ClientNotArchived` | `name` | desarchivar un cliente activo |
-| `ClientHasActiveProjects` | `projects: tuple[str, ...]` | archivar sin `cascade` |
+| `ClientHasActiveProjects` | `projects: tuple[str, ...]` | `archive_client(cascade=False)`, deprecado |
 | `InvalidInterval` | `start`, `end` | `end <= start` al editar |
-| `MonthLocked` | `month` | edición o borrado en un mes exportado |
+| `MonthLocked` | `month` | ya no se produce: los meses exportados no se bloquean |
 | `MonthNotClosed` | `month` | export del mes actual o futuro |
 | `OpenSessionInMonth` | `month`, `session_id` | |
 | `EmptyMonth` | `month` | |
-| `FileExists` | `path` | export suelto sobre un archivo existente |
+| `FileExists` | `path` | `ReportStore.save` sin `overwrite` sobre un archivo existente; los exports siempre sobrescriben |
+| `InvalidOutput` | `path` | `--output` sin extensión `.csv` ni `.md` |
+| `FormatMismatch` | `path`, `fmt` | `--output` con una extensión distinta del formato pedido |
 
 `AlertFailed(reason)` también está en `result.py` pero no es parte de `DomainError`: la produce el `Alerter` y solo se registra en el log del proceso de aviso.
