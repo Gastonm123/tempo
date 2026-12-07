@@ -16,13 +16,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Concatenate, Literal
+from typing import Concatenate, Literal, Never
 
 from tempo import sessions as calc
 from tempo.clock import Clock
 from tempo.db import Store
 from tempo.deprecation import PROJECTS_DEPRECATED, tempo_deprecated
-from tempo.models import Client, Project, Session
+from tempo.models import Client, Project, Session, Settings
 from tempo.report import (
     CsvRenderer,
     MarkdownRenderer,
@@ -602,6 +602,18 @@ class Tempo:
         if client is not None and client.archived:
             self._store.set_client_archived(client.id, False)
         self._store.set_project_archived(project_id, False)
+        return Ok(None)
+
+    # --- Configuracion ------------------------------------------------------
+
+    def settings(self) -> Settings:
+        return self._store.settings()
+
+    @atomic_write
+    def set_alarm(self, enabled: bool) -> Result[None, Never]:
+        """Activa o desactiva la alarma de vencimiento; el proceso de aviso la
+        relee enseguida y, si se desactiva mientras suena, la corta."""
+        self._store.set_alarm(enabled)
         return Ok(None)
 
     # --- Reportes -----------------------------------------------------------

@@ -1144,7 +1144,40 @@ def build_parser(list_days: int, report_days: int) -> argparse.ArgumentParser:
     exporting.add_argument("--output", metavar="ARCHIVO",
                            help="ruta de salida terminada en .csv o .md (por defecto,"
                                 " en reports/)")
+
+    config = add("config", cmd_config, "ver o cambiar la configuracion")
+    config_cmds = config.add_subparsers(dest="setting", metavar="AJUSTE")
+    add("alarm", cmd_config_alarm, "alarma al vencer la sesion; sin valor muestra el actual",
+        config_cmds).add_argument("value", nargs="?", choices=("on", "off"), metavar="on|off",
+                                  help="on: suena en loop; off: notificacion comun")
     return parser
+
+
+# --- Configuracion ------------------------------------------------------------
+
+
+def on_off(enabled: bool) -> str:
+    return "on" if enabled else "off"
+
+
+def cmd_config(app: Deps, args: argparse.Namespace) -> int:
+    settings = app.tempo.settings()
+    app.terminal.write(f"alarm: {on_off(settings.alarm)}")
+    return 0
+
+
+def cmd_config_alarm(app: Deps, args: argparse.Namespace) -> int:
+    if args.value is None:
+        app.terminal.write(f"alarm: {on_off(app.tempo.settings().alarm)}")
+        return 0
+    enabled = args.value == "on"
+    match app.tempo.set_alarm(enabled):
+        case Ok():
+            app.terminal.write("Alarma activada." if enabled else "Alarma desactivada: el"
+                               " vencimiento se avisa con una notificacion comun.")
+            return 0
+        case Err(never):
+            assert_never(never)
 
 
 @tempo_deprecated("reemplazado por tempo export")

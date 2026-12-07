@@ -9,7 +9,9 @@ Reglas:
 - El vencimiento se avisa solo si este proceso vio la sesion corriendo antes
   de vencer. Si arranca con la sesion ya vencida, no avisa algo viejo.
 - El vencimiento suena como alarma hasta `alarm_duration`. Se corta antes si
-  la sesion deja de estar vencida (extend, stop, borrado).
+  la sesion deja de estar vencida (extend, stop, borrado) o si se desactiva la
+  alarma (`tempo config alarm off`). Con la alarma desactivada, el vencimiento
+  se avisa con un aviso comun.
 - Una pausa se avisa al llegar a cada umbral de `pause_reminders`. Lo avisado
   vive en memoria: un proceso que arranca con la pausa ya pasada de uno o mas
   umbrales manda un solo aviso por todos y sigue con el proximo.
@@ -62,6 +64,7 @@ class Notifier:
     def tick(self) -> float | None:
         """Manda los avisos pendientes. Devuelve los segundos a esperar (None = sin limite)."""
         session = self._store.active_session()
+        alarm = self._store.settings().alarm
         now = self._clock.now()
         if session is None:
             self._armed = None
@@ -69,15 +72,18 @@ class Notifier:
             self._stop_ringing_unless(None, now)
             return None
         state = calc.session_state(session.start_at, session.duration_s, session.pauses, now)
-        self._stop_ringing_unless(session.id if state.kind == "expired" else None, now)
-        wait = self._step(session, state, now)
+        ringing_ok = alarm and state.kind == "expired"
+        self._stop_ringing_unless(session.id if ringing_ok else None, now)
+        wait = self._step(session, state, now, alarm)
         if self._ringing is None:
             return wait
         until_silence = self._seconds_until(self._ringing[1])
         return until_silence if wait is None else min(wait, until_silence)
 
     def _stop_ringing_unless(self, expired_id: int | None, now: datetime) -> None:
-        """Corta la alarma salvo que siga vencida su sesion y no haya llegado el corte."""
+        """Corta la alarma salvo que siga vencida su sesion y no haya llegado el corte.
+
+        `expired_id` es None tambien cuando la alarma esta desactivada."""
         if self._ringing is None:
             return
         session_id, until = self._ringing
@@ -85,8 +91,8 @@ class Notifier:
             self._ringing = None
             self._log_failure(self._alerter.silence())
 
-    def _step(self, session: Session, state: calc.SessionState, now: datetime
-              ) -> float | None:
+    def _step(self, session: Session, state: calc.SessionState, now: datetime,
+              alarm: bool) -> float | None:
         """Avisos de la sesion activa, sin contar el corte de la alarma."""
         match state.kind:
             case "running":
@@ -97,13 +103,15 @@ class Notifier:
             case "expired":
                 if self._armed == (session.id, state.expires_at):
                     self._armed = None
-                    self._ringing = (session.id, now + self._alarm_duration)
-                    self._log_failure(self._alerter.alarm(
-                        "Sesión terminada",
-                        f"Se cumplió el tiempo de {session.client_name}"
-                        f" ({format_duration(session.duration_s)}). Usá tempo extend para"
-                        " seguir o tempo stop para cerrarla.",
-                        self._alarm_duration))
+                    title = "Sesión terminada"
+                    body = (f"Se cumplió el tiempo de {session.client_name}"
+                            f" ({format_duration(session.duration_s)}). Usá tempo extend"
+                            " para seguir o tempo stop para cerrarla.")
+                    if alarm:
+                        self._ringing = (session.id, now + self._alarm_duration)
+                        self._log_failure(self._alerter.alarm(title, body, self._alarm_duration))
+                    else:
+                        self._log_failure(self._alerter.send(title, body))
                 return None
             case "paused":
                 self._armed = None

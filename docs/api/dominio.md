@@ -111,6 +111,13 @@ Todos llevan `@tempo_deprecated`. `project_locked_month` lanza `NotImplementedEr
 
 `fmt` es `Literal["csv", "md"]`. `output=None` escribe `reports/tempo-AAAA-MM-<cliente>.<fmt>` (`core.report_file_name`); con una ruta, escribe ahí. En los dos casos se sobrescribe. `core.output_format(path, requested)` deduce el formato de la extensión de `output` y da `InvalidOutput` o `FormatMismatch`.
 
+## Configuración
+
+| Método | Ok | Err |
+|---|---|---|
+| `settings()` | `Settings` (no es `Result`) | — |
+| `set_alarm(enabled)` | `None`; avisa al supervisor | — (`Never`) |
+
 ## Fallas
 
 Todas son dataclasses `frozen` en `result.py`; `DomainError` es su unión.

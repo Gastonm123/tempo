@@ -53,7 +53,8 @@ Los proyectos están deprecados: la tabla `projects` y su trigger `project_clien
 |---|---|
 | Un solo proceso de aviso a la vez | `ProcessSupervisor`: `flock` + identidad `(PID, inicio)` de `/proc/<pid>/stat` |
 | El vencimiento se avisa una vez, y solo si el proceso lo vio venir | `Notifier` (estado armado en memoria) |
-| La alarma de vencimiento suena hasta 5 min y la cortan antes `extend` y `stop` | `Notifier` (alarma sonando en memoria) + `ExpirationTime` del toast |
+| La alarma de vencimiento suena hasta 5 min y la cortan antes `extend`, `stop` y `config alarm off` | `Notifier` (alarma sonando en memoria) + `ExpirationTime` del toast |
+| Con `config alarm off` el vencimiento se avisa con un aviso común; los avisos de pausa no cambian | `Notifier` (lee `Store.settings()` en cada `tick`) |
 | La pausa larga se avisa a los 30 min y a la hora; un proceso que arranca tarde avisa una vez por los umbrales ya pasados | `Notifier` (avisos de pausa en memoria) |
 | `TEMPO_NO_NOTIFY=1` desactiva las notificaciones | `notifier_main.build_alerter` |
 

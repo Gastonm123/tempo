@@ -49,6 +49,7 @@ Los datos viven en `~/.local/tempo/` (base SQLite, reportes guardados y archivos
 | `tempo edit ID` / `delete ID` | Corrige o borra una sesión cerrada |
 | `tempo export` | Exporta un mes de un cliente, incluido el mes en curso; pregunta lo que no se pasa con `--month`, `--client`, `--csv`/`--md` u `--output` |
 | `tempo client …` | `add`, `list`, `edit`, `archive`, `unarchive` |
+| `tempo config` | Muestra la configuración; `tempo config alarm on\|off` activa o desactiva la alarma de vencimiento |
 | `tempo --version` | Versión instalada |
 
 `tempo report` y `tempo project` están deprecados: avisan y no hacen nada. Los cambios de cada versión están en [CHANGELOG.md](CHANGELOG.md).

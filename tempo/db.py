@@ -22,7 +22,7 @@ from typing import Protocol
 
 from tempo.deprecation import PROJECTS_DEPRECATED, tempo_deprecated
 from tempo.migrations import migrate
-from tempo.models import Client, Pause, Project, Session
+from tempo.models import Client, Pause, Project, Session, Settings
 from tempo.result import (
     ClientNameTaken,
     Err,
@@ -112,6 +112,12 @@ class Store(Protocol):
     def exported_months(self) -> list[str]:
         """Deprecado. Meses con al menos un reporte guardado, ordenados."""
         ...
+
+    # Configuracion
+    def settings(self) -> Settings:
+        """Configuracion guardada; lo que no se guardo toma su valor por defecto."""
+        ...
+    def set_alarm(self, enabled: bool) -> None: ...
 
 
 class SqliteStore(Store):
@@ -439,3 +445,18 @@ class SqliteStore(Store):
     def exported_months(self) -> list[str]:
         rows = self._conn.execute("SELECT DISTINCT month FROM exports ORDER BY month")
         return [row["month"] for row in rows]
+
+    # --- Configuracion ------------------------------------------------------
+
+    def settings(self) -> Settings:
+        values = {row["key"]: row["value"] for row in self._conn.execute(
+            "SELECT key, value FROM settings")}
+        alarm = values.get("alarm")
+        return Settings() if alarm is None else Settings(alarm=alarm == "on")
+
+    def set_alarm(self, enabled: bool) -> None:
+        self._conn.execute(
+            "INSERT INTO settings(key, value) VALUES ('alarm', ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            ("on" if enabled else "off",),
+        )

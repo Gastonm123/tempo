@@ -16,6 +16,13 @@ class Client:
 
 
 @dataclass(frozen=True, slots=True)
+class Settings:
+    """Configuracion del usuario guardada en la base (`tempo config`)."""
+
+    alarm: bool = True  # False: el vencimiento se avisa con un aviso comun
+
+
+@dataclass(frozen=True, slots=True)
 class Project:
     """Deprecado: las sesiones se registran a un cliente. La tabla `projects`
     se conserva, pero ya no se usa."""

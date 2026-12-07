@@ -48,6 +48,21 @@ class NotifierTest(unittest.TestCase):
         self.assertEqual(notifier.tick(), 30 * 60)
         self.assertEqual(self.kinds(), ["alarm", "silence", "alarm", "silence"])
 
+    def test_alarm_off_sends_plain_notice_and_silences_ringing(self) -> None:
+        notifier = self.notifier()
+        ok(self.rig.tempo.start(self.client.id, HOUR, "trabajo"))
+        notifier.tick()
+        self.advance(60)
+        notifier.tick()
+        ok(self.rig.tempo.set_alarm(False))  # mientras suena: la corta
+        self.assertIsNone(notifier.tick())
+        ok(self.rig.tempo.extend(30 * 60))
+        notifier.tick()
+        self.advance(30)
+        self.assertIsNone(notifier.tick())  # aviso comun: no hay alarma que cortar
+        self.assertEqual(self.kinds(), ["alarm", "silence", "send"])
+        self.assertEqual(self.alerter.events[2][1], "Sesión terminada")
+
     def test_stop_silences_alarm(self) -> None:
         notifier = self.notifier()
         ok(self.rig.tempo.start(self.client.id, HOUR, "trabajo"))

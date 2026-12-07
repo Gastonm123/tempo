@@ -8,6 +8,14 @@ tiene un tag de git `vX.Y.Z`.
 
 ## [Sin publicar]
 
+### Agregado
+
+- `tempo config` muestra la configuración y `tempo config alarm on|off` activa o
+  desactiva la alarma de vencimiento. Con `off` el vencimiento se avisa con una
+  notificación común, sin sonido en loop; si la alarma está sonando, se corta. El
+  valor se guarda en la base y por defecto es `on`. Los avisos de pausa larga no
+  cambian.
+
 ### Cambiado
 
 - `tempo export` acepta cualquier mes, también el que está en curso. Enter en la

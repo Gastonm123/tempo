@@ -36,6 +36,14 @@ class SchemaRulesTest(unittest.TestCase):
                          [("2026-10", self.client.id), ("2026-10", self.client.id)])
 
 
+    def test_alarm_defaults_on_and_is_saved(self) -> None:
+        self.assertTrue(self.store.settings().alarm)
+        self.store.set_alarm(False)
+        self.assertFalse(self.store.settings().alarm)
+        self.store.set_alarm(True)
+        self.assertTrue(self.store.settings().alarm)
+
+
 class RoundTripTest(unittest.TestCase):
     def test_dates_keep_the_instant(self) -> None:
         store = SqliteStore(":memory:")

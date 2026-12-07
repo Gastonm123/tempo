@@ -173,6 +173,33 @@ Reporte guardado en /home/usuario/.local/tempo/reports/tempo-2026-10-acme-srl.md
 
 Detalle en [reportes.md](reportes.md).
 
+## Configuración
+
+```
+tempo config
+tempo config alarm [on|off]
+```
+
+`tempo config` muestra toda la configuración; `tempo config alarm` sin valor muestra solo la alarma:
+
+```
+alarm: on
+```
+
+`tempo config alarm on|off` activa o desactiva la alarma de vencimiento. El valor se guarda en la base (tabla `settings`) y el proceso de aviso lo relee enseguida:
+
+| Valor | Al vencer la sesión |
+|---|---|
+| `on` (por defecto) | alarma en loop hasta 5 min, como en [notificaciones.md](notificaciones.md) |
+| `off` | notificación común, sin loop; si la alarma estaba sonando, se corta |
+
+```
+Alarma desactivada: el vencimiento se avisa con una notificacion comun.
+Alarma activada.
+```
+
+Los avisos de pausa larga no dependen de este valor.
+
 ## Comandos deprecados
 
 | Comando | Reemplazo |

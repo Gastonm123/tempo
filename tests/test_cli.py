@@ -171,6 +171,17 @@ class CliTest(unittest.TestCase):
                 self.assertIn("esta deprecado y no hace nada", term.errors[0])
                 self.assertEqual(term.lines, [])
 
+    def test_config_alarm(self) -> None:
+        self.assertEqual(self.run_cli("config")[1].lines, ["alarm: on"])
+        calls = self.rig.supervisor.calls
+        code, term = self.run_cli("config", "alarm", "off")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.rig.supervisor.calls, calls + 2)  # al iniciar y al escribir
+        self.assertFalse(self.rig.tempo.settings().alarm)
+        self.assertEqual(self.run_cli("config", "alarm")[1].lines, ["alarm: off"])
+        self.run_cli("config", "alarm", "on")
+        self.assertTrue(self.rig.tempo.settings().alarm)
+
     def test_version(self) -> None:
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout), self.assertRaises(SystemExit) as exit_:

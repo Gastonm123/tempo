@@ -97,6 +97,8 @@ CREATE TABLE exports (
 CREATE INDEX exports_month ON exports(month);
 
 CREATE TABLE migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ```
 
 ### Detalles
@@ -132,6 +134,7 @@ Cada migración es un módulo de `tempo/migrations/` llamado `NNNN_descripcion.p
 | `0001_inicial` | Clientes, proyectos, sesiones con `project_id`, pausas y `exports(month, exported_at)`. Todo con `IF NOT EXISTS` |
 | `0002_migrations` | Tabla `migrations`; registra `0001_inicial` y `0002_migrations` |
 | `0003_sesiones_por_cliente` | Crea "Sin cliente"; `sessions.client_id` reemplaza a `project_id`; `exports` suma `client_id` y renombra `exported_at` a `timestamp` |
+| `0004_settings` | Tabla `settings` (clave, valor), vacía |
 
 `migrate(conn)`:
 
@@ -245,6 +248,13 @@ Las pausas de un conjunto de sesiones se cargan con una sola consulta `WHERE ses
 | `is_month_locked(month) -> bool` | Deprecado: existe alguna fila en `exports` para ese mes |
 | `exported_months() -> list[str]` | Deprecado: meses distintos de `exports`, ordenados |
 
+### Configuración
+
+| Método | Notas |
+|---|---|
+| `settings() -> Settings` | Una clave sin fila en `settings` toma su valor por defecto |
+| `set_alarm(enabled)` | Upsert de la clave `alarm` con `on` u `off` |
+
 ## Modelos
 
 Dataclasses inmutables (`frozen=True, slots=True`) en `models.py`:
@@ -253,6 +263,7 @@ Dataclasses inmutables (`frozen=True, slots=True`) en `models.py`:
 Client(id, name, archived)
 Project(id, name, client_id, client_name, description, archived)   # deprecado
 Pause(id, start, end)                                # implementa Span
+Settings(alarm: bool = True)
 Session(id, client_id, client_name, description,
         start_at, duration_s, end_at, pauses: tuple[Pause, ...])   # .is_open
 ```
