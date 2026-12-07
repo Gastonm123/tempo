@@ -186,17 +186,12 @@ tempo config alarm [on|off]
 alarm: on
 ```
 
-`tempo config alarm on|off` activa o desactiva la alarma de vencimiento. El valor se guarda en la base (tabla `settings`) y el proceso de aviso lo relee enseguida:
+`tempo config alarm on|off` activa o desactiva la alarma de vencimiento y muestra el valor que quedó, con el mismo formato (`alarm: off`). El valor se guarda en la base (tabla `settings`) y el proceso de aviso lo relee enseguida:
 
 | Valor | Al vencer la sesión |
 |---|---|
 | `on` (por defecto) | alarma en loop hasta 5 min, como en [notificaciones.md](notificaciones.md) |
 | `off` | notificación común, sin loop; si la alarma estaba sonando, se corta |
-
-```
-Alarma desactivada: el vencimiento se avisa con una notificacion comun.
-Alarma activada.
-```
 
 Los avisos de pausa larga no dependen de este valor.
 

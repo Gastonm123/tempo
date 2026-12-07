@@ -176,6 +176,7 @@ class CliTest(unittest.TestCase):
         calls = self.rig.supervisor.calls
         code, term = self.run_cli("config", "alarm", "off")
         self.assertEqual(code, 0)
+        self.assertEqual(term.lines, ["alarm: off"])
         self.assertEqual(self.rig.supervisor.calls, calls + 2)  # al iniciar y al escribir
         self.assertFalse(self.rig.tempo.settings().alarm)
         self.assertEqual(self.run_cli("config", "alarm")[1].lines, ["alarm: off"])

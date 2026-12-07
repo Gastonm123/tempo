@@ -1167,17 +1167,15 @@ def cmd_config(app: Deps, args: argparse.Namespace) -> int:
 
 
 def cmd_config_alarm(app: Deps, args: argparse.Namespace) -> int:
-    if args.value is None:
-        app.terminal.write(f"alarm: {on_off(app.tempo.settings().alarm)}")
-        return 0
-    enabled = args.value == "on"
-    match app.tempo.set_alarm(enabled):
-        case Ok():
-            app.terminal.write("Alarma activada." if enabled else "Alarma desactivada: el"
-                               " vencimiento se avisa con una notificacion comun.")
-            return 0
-        case Err(never):
-            assert_never(never)
+    """Sin valor muestra la alarma; con valor la cambia y muestra como quedo."""
+    if args.value is not None:
+        match app.tempo.set_alarm(args.value == "on"):
+            case Ok():
+                pass
+            case Err(never):
+                assert_never(never)
+    app.terminal.write(f"alarm: {on_off(app.tempo.settings().alarm)}")
+    return 0
 
 
 @tempo_deprecated("reemplazado por tempo export")
