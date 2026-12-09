@@ -5,6 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from tempo.cli import Deps, main
+from tempo.models import Client
 from tempo.terminal import DummyTerminal
 from tests.helpers import HOUR, Rig, at, make_rig, ok
 
@@ -27,34 +28,70 @@ class CliTest(unittest.TestCase):
         ok(self.rig.tempo.stop(None))
         self.rig.clock.set(at(11, 9, 10))
 
-    def test_start_creates_client(self) -> None:
-        code, term = self.run_cli(
-            "start", answers=("2", "Acme", "1h30x", "1h30m", " ", "Maquetar"))
-        self.assertEqual(code, 0)
-        self.assertIn("Elige un cliente:\n  1) Sin cliente\n  2) Crear cliente\n", term.output)
-        self.assertIn("  El trabajo realizado no puede estar vacio.", term.lines)
-        self.assertIn("Sesion iniciada.\n"
-                      "  Cliente:  Acme\n"
-                      "  Duracion: 1h30m\n"
-                      "  Vence:    11:30", term.output)
-        self.assertEqual(ok(self.rig.tempo.status()).session.client_name, "Acme")
+    def set_defaults(self, client: str = "Acme", work: str = "api") -> Client:
+        acme = ok(self.rig.tempo.add_client(client))
+        ok(self.rig.tempo.set_default_client(client))
+        ok(self.rig.tempo.set_default_work(work))
+        return acme
 
-    def test_start_validates_each_answer(self) -> None:
-        ok(self.rig.tempo.add_client("Acme"))
-        code, term = self.run_cli(
-            "start", answers=("nada", "3", "Acme", "Otro", "1h", "trabajo"))
+    def test_start_shows_preview_and_waits_for_y(self) -> None:
+        self.set_defaults()
+        code, term = self.run_cli("start", "1h30m", answers=("si", "Y"))
         self.assertEqual(code, 0)
+        self.assertEqual(term.lines, ["Se va a iniciar esta sesion:",
+                                      "  Cliente:           Acme",
+                                      "  Duracion:          1h30m",
+                                      "  Vence:             11:30",
+                                      "  Trabajo realizado: api",
+                                      "¿Iniciar?> si",
+                                      "  Responde y o n.",
+                                      "¿Iniciar?> Y",
+                                      "Sesion iniciada, vence a las 11:30."])
+        self.assertEqual(ok(self.rig.tempo.status()).session.description, "api")
+
+    def test_start_cancel_explains_how_to_change_defaults(self) -> None:
+        self.set_defaults()
+        code, term = self.run_cli("start", "1h", answers=("N",))
+        self.assertEqual(code, 1)
+        self.assertEqual(term.lines[-3:], ["Cancelado. Para cambiar los valores por defecto:",
+                                           '  tempo config client "<nombre>"',
+                                           '  tempo config work "<trabajo>"'])
+        self.assertEqual(self.run_cli("status")[0], 1)
+
+    def test_start_asks_and_saves_missing_defaults(self) -> None:
+        code, term = self.run_cli(
+            "start", "1h", answers=("nada", "2", "Sin cliente", "Acme", " ", "Maquetar", "y"))
+        self.assertEqual(code, 0)
+        self.assertIn("No hay un cliente por defecto configurado; elige uno.\n"
+                      "Elige un cliente:\n  1) Sin cliente\n  2) Crear cliente\n", term.output)
         self.assertIn("  Opcion invalida.", term.lines)
-        self.assertIn("  Ya existe un cliente llamado 'Acme'.", term.lines)
-        self.assertEqual(ok(self.rig.tempo.status()).session.client_name, "Otro")
+        self.assertIn("  Ya existe un cliente llamado 'Sin cliente'.", term.lines)
+        self.assertIn("No hay un trabajo por defecto configurado; escribe uno.", term.lines)
+        self.assertIn("  El trabajo realizado no puede estar vacio.", term.lines)
+        settings = self.rig.tempo.settings()
+        self.assertEqual((ok(self.rig.tempo.find_client("Acme")).id, settings.work),
+                         (settings.client_id, "Maquetar"))
+        self.assertEqual(ok(self.rig.tempo.status()).session.client_name, "Acme")
 
     def test_start_offers_to_unarchive(self) -> None:
         acme = ok(self.rig.tempo.add_client("Acme"))
         ok(self.rig.tempo.archive_client(acme.id))
-        code, _ = self.run_cli("start", answers=("Acme", "s", "1h", "trabajo"))
+        ok(self.rig.tempo.set_default_work("api"))
+        code, _ = self.run_cli("start", "1h", answers=("Acme", "s", "y"))
         self.assertEqual(code, 0)
-        self.assertFalse(ok(self.rig.tempo.find_client("Acme")).archived)
         self.assertEqual(ok(self.rig.tempo.status()).session.client_id, acme.id)
+
+    def test_start_fails_before_asking(self) -> None:
+        acme = self.set_defaults()
+        change = 'Cambialo con `tempo config client "<nombre>"`.'
+        self.assertEqual(self.run_cli("start", "1h30x")[1].errors,
+                         ["Duracion invalida: '1h30x'."])
+        ok(self.rig.tempo.archive_client(acme.id))
+        self.assertEqual(self.run_cli("start", "1h")[1].errors,
+                         [f"El cliente 'Acme' esta archivado. {change}"])
+        self.rig.store._conn.execute("DELETE FROM clients WHERE id = ?", (acme.id,))
+        self.assertEqual(self.run_cli("start", "1h")[1].errors,
+                         [f"El cliente por defecto (#{acme.id}) esta borrado. {change}"])
 
     def test_stop_keeps_description(self) -> None:
         client = ok(self.rig.tempo.add_client("Acme"))
@@ -214,6 +251,8 @@ class CliTest(unittest.TestCase):
                                (["list", "--nada"], "tempo list: error: argumentos desconocidos:"
                                                     " --nada"),
                                (["edit"], "tempo edit: error: faltan los argumentos: ID"),
+                               (["start"], "tempo start: error: faltan los argumentos:"
+                                           " DURACION"),
                                (["config", "client", "Mi", "cliente"],
                                 "tempo config client: error: argumentos desconocidos: cliente")):
             stderr = io.StringIO()

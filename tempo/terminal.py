@@ -1,7 +1,7 @@
 """Interfaz `Terminal`: todo lo que la CLI pregunta y muestra pasa por aca.
 
 La interpretacion de lo que se tipea vive en funciones puras (`read_choice`,
-`read_yes_no`), asi las implementaciones la comparten sin heredar codigo.
+`read_yes_no`, `read_y_n`), asi las implementaciones la comparten sin heredar codigo.
 """
 
 from __future__ import annotations
@@ -11,9 +11,6 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
-
-from tempo import durations
-from tempo.result import Err, Ok
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,11 +68,9 @@ class Terminal(Protocol):
         """Pregunta si o no. Enter sin escribir nada es "no"."""
         ...
 
-    def duration(self, prompt: str) -> int:
-        """Pide una duracion como "1h30m" y la devuelve en segundos.
-
-        Repite la pregunta hasta obtener una duracion valida.
-        """
+    def confirm_yn(self, prompt: str) -> bool:
+        """Pregunta [y/n]: acepta solo y, Y, n o N y repite la pregunta ante
+        cualquier otra respuesta, tambien Enter sin escribir nada."""
         ...
 
 
@@ -104,6 +99,16 @@ def read_yes_no(answer: str) -> bool | None:
     return None
 
 
+def read_y_n(answer: str) -> bool | None:
+    """None = respuesta invalida."""
+    value = answer.strip()
+    if value in ("y", "Y"):
+        return True
+    if value in ("n", "N"):
+        return False
+    return None
+
+
 def choice_lines(title: str, options: Sequence[str]) -> list[str]:
     return [f"{title}:",
             *(f"  {number}) {option}" for number, option in enumerate(options, start=1))]
@@ -111,8 +116,7 @@ def choice_lines(title: str, options: Sequence[str]) -> list[str]:
 
 INVALID_OPTION = "Opcion invalida."
 INVALID_YES_NO = "Responde s o n."
-INVALID_DURATION = "Duracion invalida."
-DURATION_HINT = "(p. ej. 1h, 90m)"
+INVALID_Y_N = "Responde y o n."
 
 
 # --- Implementaciones ------------------------------------------------------
@@ -155,13 +159,12 @@ class PosixTerminal(Terminal):
                 return answer
             print(f"  {INVALID_YES_NO}")
 
-    def duration(self, prompt: str) -> int:
+    def confirm_yn(self, prompt: str) -> bool:
         while True:
-            match durations.parse(input(f"{prompt} {DURATION_HINT}: ")):
-                case Ok(seconds):
-                    return seconds
-                case Err():
-                    print(f"  {INVALID_DURATION}")
+            answer = read_y_n(input(f"{prompt} [y/n]: "))
+            if answer is not None:
+                return answer
+            print(f"  {INVALID_Y_N}")
 
 
 class DummyTerminal(Terminal):
@@ -217,13 +220,12 @@ class DummyTerminal(Terminal):
                 return answer
             self.lines.append(f"  {INVALID_YES_NO}")
 
-    def duration(self, prompt: str) -> int:
+    def confirm_yn(self, prompt: str) -> bool:
         while True:
-            match durations.parse(self._next(prompt)):
-                case Ok(seconds):
-                    return seconds
-                case Err():
-                    self.lines.append(f"  {INVALID_DURATION}")
+            answer = read_y_n(self._next(prompt))
+            if answer is not None:
+                return answer
+            self.lines.append(f"  {INVALID_Y_N}")
 
     @property
     def unused_answers(self) -> list[str]:

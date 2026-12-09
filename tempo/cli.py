@@ -67,8 +67,9 @@ from tempo.supervisor import ProcessSupervisor
 from tempo.terminal import Picked, PosixTerminal, Terminal, Typed, Validator
 
 DATE_TIME = "%Y-%m-%d %H:%M"
-CHANGE_CLIENT = 'Cambialo con `tempo config client "<nombre>"`.'
-CHANGE_WORK = 'Cambialo con `tempo config work "<trabajo>"`.'
+CONFIG_CLIENT = 'tempo config client "<nombre>"'
+CONFIG_WORK = 'tempo config work "<trabajo>"'
+CHANGE_CLIENT = f"Cambialo con `{CONFIG_CLIENT}`."
 
 
 @dataclass(frozen=True, slots=True)
@@ -460,35 +461,86 @@ def pick_session_client(app: Deps, keep: Client | None = None
 # --- Comandos de sesion -------------------------------------------------------
 
 
+def default_client(app: Deps) -> Result[Client, DomainError] | None:
+    """Cliente de `tempo start`. Sin uno configurado lo hace elegir con la lista y
+    lo guarda como default. None = el usuario cancelo."""
+    match app.tempo.default_client():
+        case Err(missing):
+            return Err(missing)
+        case Ok(client) if client is not None:
+            return Ok(client)
+        case Ok():
+            pass
+    app.terminal.write("No hay un cliente por defecto configurado; elige uno.")
+    picked = pick_session_client(app)
+    match picked:
+        case Ok(chosen):
+            return app.tempo.set_default_client(chosen.name)
+        case _:
+            return picked
+
+
+def default_work(app: Deps) -> Result[str, DomainError]:
+    """Trabajo realizado de `tempo start`. Sin uno configurado lo pide y lo guarda
+    como default."""
+    work = app.tempo.settings().work
+    if work is not None:
+        return Ok(work)
+    app.terminal.write("No hay un trabajo por defecto configurado; escribe uno.")
+    text = app.terminal.text("Trabajo realizado", validate=as_validator(description_error))
+    return app.tempo.set_default_work(text)
+
+
 def cmd_start(app: Deps, args: argparse.Namespace) -> int:
+    """Inicia una sesion con el cliente y el trabajo por defecto, despues de
+    mostrarlos y de que el usuario confirme."""
     term, tempo = app.terminal, app.tempo
+    error: DomainError
     match tempo.status():
         case Ok(active):
             return fail(term, SessionAlreadyActive(active.session.id))
         case Err():
             pass
-    picked = pick_session_client(app)
-    if picked is None:
-        term.write("Cancelado.")
-        return 1
-    match picked:
+    match durations.parse(args.duration):
+        case Err(error):
+            return fail(term, error)
+        case Ok(seconds):
+            pass
+    match default_client(app):
+        case None:
+            term.write("Cancelado.")
+            return 1
         case Err(error):
             return fail(term, error)
         case Ok(client):
             pass
-    seconds = term.duration("Duracion")
-    description = term.text("Trabajo de esta sesion", validate=as_validator(description_error))
-    match tempo.start(client.id, seconds, description):
+    if client.archived:
+        term.error(f"{message(ClientArchived(client.name))} {CHANGE_CLIENT}")
+        return 1
+    match default_work(app):
         case Err(error):
             return fail(term, error)
-        case Ok(active):
-            assert active.state.expires_at is not None
-            term.write("Sesion iniciada.")
-            for line in align_fields([("Cliente", client.name),
-                                      ("Duracion", format_duration(seconds)),
-                                      ("Vence", f"{tempo.local(active.state.expires_at):%H:%M}")],
-                                     indent="  "):
-                term.write(line)
+        case Ok(work):
+            pass
+    expires_at = tempo.now() + timedelta(seconds=seconds)
+    term.write("Se va a iniciar esta sesion:")
+    for line in align_fields([("Cliente", client.name),
+                              ("Duracion", format_duration(seconds)),
+                              ("Vence", f"{tempo.local(expires_at):%H:%M}"),
+                              ("Trabajo realizado", work)], indent="  "):
+        term.write(line)
+    if not term.confirm_yn("¿Iniciar?"):
+        term.write("Cancelado. Para cambiar los valores por defecto:")
+        term.write(f"  {CONFIG_CLIENT}")
+        term.write(f"  {CONFIG_WORK}")
+        return 1
+    match tempo.start(client.id, seconds, work):
+        case Err(error):
+            return fail(term, error)
+        case Ok(started):
+            assert started.state.expires_at is not None
+            term.write("Sesion iniciada, vence a las"
+                       f" {tempo.local(started.state.expires_at):%H:%M}.")
             return 0
 
 
@@ -1085,7 +1137,9 @@ def build_parser(list_days: int, report_days: int) -> argparse.ArgumentParser:
         return sub
 
     session_id = "numero de la sesion (ver `tempo list`)"
-    add("start", cmd_start, "iniciar una sesion")
+    add("start", cmd_start,
+        "iniciar una sesion con el cliente y el trabajo por defecto (ver `tempo config`)"
+        ).add_argument("duration", metavar="DURACION", help="duracion, p. ej. 1h o 1h30m")
     add("status", cmd_status, "ver el estado y el tiempo restante de la sesion activa")
     add("pause", cmd_pause, "pausar la sesion activa")
     add("resume", cmd_resume, "reanudar la sesion pausada")
