@@ -24,36 +24,44 @@ Los errores van a stderr con el prefijo `Error: ` y el mensaje de `cli.message()
 ## Interacción
 
 - **Listas.** Llevan un título (`Elige un cliente:`) y piden `Numero de cliente o nombre:`. Se elige por número, por el texto exacto de una opción o por el nombre de un cliente existente, aunque esté archivado. Cualquier otra respuesta muestra `Opcion invalida.` y repite la pregunta. Las acciones van como opciones de la lista: `Crear cliente`, `Mantener <cliente>` (en `edit`).
-- **Confirmaciones.** `s`, `si`, `sí`, `y` o `yes` confirman; `n`, `no` o Enter cancelan.
+- **Confirmaciones.** `s`, `si`, `sí`, `y` o `yes` confirman; `n`, `no` o Enter cancelan. La de `start` es estricta: `[y/n]` acepta solo `y`, `Y`, `n` o `N` y repite la pregunta ante cualquier otra respuesta, también Enter.
 - **Valores por defecto.** No se muestran, salvo el mes de `export` (`[AAAA-MM]`); Enter los conserva. Los comandos que editan lo avisan con `Enter conserva el valor actual.`.
 - **Validación.** Cada respuesta se valida al ingresarla: si no sirve, se muestra el motivo y se repite esa pregunta. Ver la regla en [arquitectura.md](arquitectura.md#errores-como-valores).
-- **Duraciones.** `1h`, `90m`, `1h30m`.
+- **Duraciones.** `1h`, `90m`, `1h30m`; se pasan como argumento (`start`, `extend`).
 - **Fechas.** `AAAA-MM-DD HH:MM` en `edit`, en hora local. Los meses, `N` o `AAAA-MM`.
 
 ## Sesión activa
 
-### `tempo start`
+### `tempo start <duración>`
 
-Interactivo, sin argumentos. Falla de entrada si ya hay una sesión activa.
+La duración es obligatoria: sin ella falla argparse (código 2) y con un formato inválido falla `Duracion invalida` (código 1). El cliente y el trabajo realizado salen de la configuración (`tempo config client` y `tempo config work`, ver [Configuración](#configuración)). En orden:
 
-1. **Cliente**: lista de clientes activos y `Crear cliente`. No hay opción para omitirlo: toda sesión tiene cliente; para trabajo sin cliente está "Sin cliente".
-   - El nombre de un cliente archivado ofrece desarchivarlo. Responder que no cancela.
-   - `Crear cliente` pide el nombre (no vacío ni repetido) y lo crea en ese momento.
-2. **Duracion**.
-3. **Trabajo de esta sesion** (obligatorio). Es el "trabajo realizado" de la sesión: la pregunta usa otro nombre porque se responde al empezar, pero `status`, `list`, `edit` y los reportes lo muestran como "Trabajo realizado".
+1. Falla si ya hay una sesión activa.
+2. **Cliente por defecto.**
+   - Sin configurar: avisa `No hay un cliente por defecto configurado; elige uno.` y muestra la lista de clientes activos con `Crear cliente`. El nombre de un cliente archivado ofrece desarchivarlo (responder que no cancela) y `Crear cliente` pide el nombre (no vacío ni repetido). El elegido queda guardado como cliente por defecto.
+   - Archivado: falla con `El cliente 'X' esta archivado. Cambialo con ...`.
+   - Borrado: falla con `El cliente por defecto (#ID) esta borrado. Cambialo con ...`.
+3. **Trabajo por defecto.** Sin configurar: avisa `No hay un trabajo por defecto configurado; escribe uno.`, lo pide (no vacío) y lo guarda como trabajo por defecto.
+4. **Previsualización** con el formato `Etiqueta: valor` y la confirmación `[y/n]`. `y` o `Y` inician la sesión; `n` o `N` cancelan (código 1) y muestran cómo cambiar los valores por defecto. Lo guardado en los pasos 2 y 3 queda guardado aunque se cancele.
 
 ```
-Elige un cliente:
-  1) Acme SRL
-  2) Sin cliente
-  3) Crear cliente
-Numero de cliente o nombre: 1
-Duracion (p. ej. 1h, 90m): 1h30m
-Trabajo de esta sesion: Checkout con Mercado Pago
-Sesion iniciada.
-  Cliente:  Acme SRL
-  Duracion: 1h30m
-  Vence:    11:30
+$ tempo start 1h30m
+Se va a iniciar esta sesion:
+  Cliente:           Acme SRL
+  Duracion:          1h30m
+  Vence:             11:30
+  Trabajo realizado: Checkout con Mercado Pago
+¿Iniciar? [y/n]: y
+Sesion iniciada, vence a las 11:30.
+```
+
+Al cancelar:
+
+```
+¿Iniciar? [y/n]: n
+Cancelado. Para cambiar los valores por defecto:
+  tempo config client "<nombre>"
+  tempo config work "<trabajo>"
 ```
 
 ### `tempo status`
@@ -178,13 +186,21 @@ Detalle en [reportes.md](reportes.md).
 ```
 tempo config
 tempo config alarm [on|off]
+tempo config client ["NOMBRE"]
+tempo config work ["TRABAJO"]
 ```
 
-`tempo config` muestra toda la configuración; `tempo config alarm` sin valor muestra solo la alarma:
+`tempo config` muestra toda la configuración, una línea `clave: valor` por ajuste. Cada subcomando sin valor muestra solo su línea:
 
 ```
 alarm: on
+client: Acme SRL
+work: Checkout con Mercado Pago
 ```
+
+Un valor sin configurar se muestra como `(sin definir)`. Si el cliente por defecto se archivó, se muestra `Acme SRL (archivado)`, y si ya no existe, `(borrado, #ID)`.
+
+`tempo config client "NOMBRE"` fija el cliente por defecto de `start`. Tiene que existir y estar activo (`No existe el cliente ...`, `El cliente ... esta archivado.`). Se guarda su id, así que renombrarlo con `tempo client edit` no lo pierde. `tempo config work "TRABAJO"` fija el trabajo realizado por defecto, que no puede estar vacío. Los dos reciben un único argumento: un valor con espacios va entre comillas, y `tempo config client Acme SRL` falla con `argumentos desconocidos: SRL` (código 2). Con valor, muestran la línea con el valor que quedó. No hay forma de borrar un valor por defecto; solo se reemplaza.
 
 `tempo config alarm on|off` activa o desactiva la alarma de vencimiento y muestra el valor que quedó, con el mismo formato (`alarm: off`). El valor se guarda en la base (tabla `settings`) y el proceso de aviso lo relee enseguida:
 

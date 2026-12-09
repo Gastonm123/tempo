@@ -5,18 +5,19 @@ Gestor de sesiones de trabajo para la terminal. Cronometra sesiones de duración
 Pensado para uso personal en Linux; las notificaciones están resueltas para WSL (toast de Windows). Solo depende de la biblioteca estándar de Python 3.12.
 
 ```
-$ tempo start
-Elige un cliente:
-  1) Acme SRL
-  2) Sin cliente
-  3) Crear cliente
-Numero de cliente o nombre: 1
-Duracion (p. ej. 1h, 90m): 1h30m
-Trabajo de esta sesion: Checkout con Mercado Pago
-Sesion iniciada.
-  Cliente:  Acme SRL
-  Duracion: 1h30m
-  Vence:    11:30
+$ tempo config client "Acme SRL"
+client: Acme SRL
+$ tempo config work "Checkout con Mercado Pago"
+work: Checkout con Mercado Pago
+
+$ tempo start 1h30m
+Se va a iniciar esta sesion:
+  Cliente:           Acme SRL
+  Duracion:          1h30m
+  Vence:             11:30
+  Trabajo realizado: Checkout con Mercado Pago
+¿Iniciar? [y/n]: y
+Sesion iniciada, vence a las 11:30.
 
 $ tempo status
 Cliente:           Acme SRL
@@ -40,7 +41,7 @@ Los datos viven en `~/.local/tempo/` (base SQLite, reportes guardados y archivos
 
 | Comando | |
 |---|---|
-| `tempo start` | Inicia una sesión; pregunta cliente, duración y trabajo de esta sesión |
+| `tempo start 1h` | Inicia una sesión con el cliente y el trabajo por defecto, después de mostrarla y confirmar con `y` |
 | `tempo status` | Estado y tiempo restante de la sesión activa |
 | `tempo pause` / `resume` | Pausa y reanuda; el tiempo pausado no cuenta |
 | `tempo extend 30m` | Suma tiempo, incluso a una sesión vencida |
@@ -49,7 +50,7 @@ Los datos viven en `~/.local/tempo/` (base SQLite, reportes guardados y archivos
 | `tempo edit ID` / `delete ID` | Corrige o borra una sesión cerrada |
 | `tempo export` | Exporta un mes de un cliente, incluido el mes en curso; pregunta lo que no se pasa con `--month`, `--client`, `--csv`/`--md` u `--output` |
 | `tempo client …` | `add`, `list`, `edit`, `archive`, `unarchive` |
-| `tempo config` | Muestra la configuración; `tempo config alarm on\|off` activa o desactiva la alarma de vencimiento |
+| `tempo config` | Muestra la configuración; `tempo config alarm on\|off` activa o desactiva la alarma de vencimiento, `tempo config client "NOMBRE"` y `tempo config work "TRABAJO"` fijan el cliente y el trabajo de `start` |
 | `tempo --version` | Versión instalada |
 
 `tempo report` y `tempo project` están deprecados: avisan y no hacen nada. Los cambios de cada versión están en [CHANGELOG.md](CHANGELOG.md).

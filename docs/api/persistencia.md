@@ -254,6 +254,8 @@ Las pausas de un conjunto de sesiones se cargan con una sola consulta `WHERE ses
 |---|---|
 | `settings() -> Settings` | Una clave sin fila en `settings` toma su valor por defecto |
 | `set_alarm(enabled)` | Upsert de la clave `alarm` con `on` u `off` |
+| `set_default_client(client_id)` | Upsert de la clave `client` con el id del cliente |
+| `set_default_work(text)` | Upsert de la clave `work` con el texto |
 
 ## Modelos
 
@@ -263,7 +265,7 @@ Dataclasses inmutables (`frozen=True, slots=True`) en `models.py`:
 Client(id, name, archived)
 Project(id, name, client_id, client_name, description, archived)   # deprecado
 Pause(id, start, end)                                # implementa Span
-Settings(alarm: bool = True)
+Settings(alarm: bool = True, client_id: int | None = None, work: str | None = None)
 Session(id, client_id, client_name, description,
         start_at, duration_s, end_at, pauses: tuple[Pause, ...])   # .is_open
 ```

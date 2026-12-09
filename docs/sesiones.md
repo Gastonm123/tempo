@@ -158,6 +158,6 @@ Archivar oculta el cliente de la lista de `start` y de `client list` sin `--arch
 | `unarchive_client(id)` | `ClientNotFound`; `ClientNotArchived` si está activo | desarchiva el cliente |
 | `add_client(nombre)` | `InvalidName`; `ClientNameTaken` | crea el cliente |
 
-En `start` y `edit`, escribir el nombre de un cliente archivado ofrece desarchivarlo; responder que no cancela.
+En la lista de `start` (cuando no hay cliente por defecto) y en la de `edit`, escribir el nombre de un cliente archivado ofrece desarchivarlo; responder que no cancela.
 
 Los proyectos están deprecados: la tabla `projects` sigue en la base y las operaciones de `Tempo` sobre proyectos siguen existiendo con `@tempo_deprecated`, pero ningún comando las usa (ver [arquitectura](arquitectura.md#deprecación)).

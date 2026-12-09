@@ -117,6 +117,9 @@ Todos llevan `@tempo_deprecated`. `project_locked_month` lanza `NotImplementedEr
 |---|---|---|
 | `settings()` | `Settings` (no es `Result`) | — |
 | `set_alarm(enabled)` | `None`; avisa al supervisor | — (`Never`) |
+| `set_default_client(name)` | `Client` guardado como cliente de `start`; avisa al supervisor | `InvalidName`, `ClientNotFound`, `ClientArchived` |
+| `default_client()` | `Client \| None` (`None` = sin configurar); incluye archivados | `DefaultClientMissing` |
+| `set_default_work(text)` | `str` guardado, sin espacios en los extremos; avisa al supervisor | `EmptyDescription` |
 
 ## Fallas
 
@@ -142,6 +145,7 @@ Todas son dataclasses `frozen` en `result.py`; `DomainError` es su unión.
 | `ProjectArchived` | `name` | archivar de nuevo un proyecto (deprecado) |
 | `ProjectNotArchived` | `name` | desarchivar un proyecto activo |
 | `ClientNotFound` | `name` (o el id como texto) | |
+| `DefaultClientMissing` | `client_id` | el cliente por defecto guardado ya no existe |
 | `ClientArchived` | `name` | iniciar en un cliente archivado o archivarlo de nuevo |
 | `ClientNotArchived` | `name` | desarchivar un cliente activo |
 | `ClientHasActiveProjects` | `projects: tuple[str, ...]` | `archive_client(cascade=False)`, deprecado |

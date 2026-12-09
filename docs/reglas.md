@@ -12,6 +12,7 @@ Cada regla indica dónde se hace cumplir. Las que valida la base son invariantes
 | `end_at >= start_at` en sesiones y pausas | base: `CHECK` | `InvalidInterval` en `edit` (validado antes en `Tempo` y en la CLI) |
 | Toda sesión tiene cliente | `Tempo.start`, `Tempo.edit_session` (la columna admite `NULL`, ver [persistencia](api/persistencia.md#esquema)) | `ClientNotFound` |
 | No se inicia en un cliente archivado | `Tempo.start` | `ClientArchived` |
+| El cliente por defecto existe y está activo al fijarlo | `Tempo.set_default_client`; al iniciar, la CLI rechaza uno archivado o borrado | `ClientNotFound`, `ClientArchived`, `DefaultClientMissing` |
 | El trabajo realizado no es vacío (después de `strip()`) | `Tempo.start`, `Tempo.stop`, `Tempo.edit_session`; entrada: la CLI repregunta | `EmptyDescription` |
 | No se pausa una sesión vencida | `Tempo.pause` | `SessionExpired` |
 | Una sesión vencida queda detenida; el fin registrado es el vencimiento | `sessions.effective_end` | — |

@@ -15,14 +15,23 @@ tiene un tag de git `vX.Y.Z`.
   notificación común, sin sonido en loop; si la alarma está sonando, se corta. El
   valor se guarda en la base y por defecto es `on`. Los avisos de pausa larga no
   cambian.
+- `tempo config client "NOMBRE"` y `tempo config work "TRABAJO"` fijan el cliente y
+  el trabajo realizado por defecto de `tempo start`. Cada uno recibe un único
+  argumento: un valor con espacios va entre comillas.
 
 ### Cambiado
 
+- `tempo start` recibe la duración como argumento obligatorio (`tempo start 1h`) y
+  usa el cliente y el trabajo realizado por defecto. Antes de iniciar muestra la
+  sesión y espera `y` para iniciarla o `n` para cancelar. Si falta un valor por
+  defecto, lo pide y lo guarda. Con un cliente por defecto archivado o borrado,
+  falla e indica cómo cambiarlo.
 - `tempo export` acepta cualquier mes, también el que está en curso. Enter en la
   pregunta del mes sigue eligiendo el mes anterior.
 
 ### Eliminado
 
+- Las preguntas de duración y de trabajo realizado de `tempo start`.
 - La restricción de exportar solo meses terminados.
 
 ## [0.2.0] - 2026-11-27
