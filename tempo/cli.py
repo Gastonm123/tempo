@@ -33,6 +33,7 @@ from tempo.result import (
     ClientNameTaken,
     ClientNotArchived,
     ClientNotFound,
+    DefaultClientMissing,
     DomainError,
     EmptyDescription,
     EmptyMonth,
@@ -66,6 +67,8 @@ from tempo.supervisor import ProcessSupervisor
 from tempo.terminal import Picked, PosixTerminal, Terminal, Typed, Validator
 
 DATE_TIME = "%Y-%m-%d %H:%M"
+CHANGE_CLIENT = 'Cambialo con `tempo config client "<nombre>"`.'
+CHANGE_WORK = 'Cambialo con `tempo config work "<trabajo>"`.'
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +143,8 @@ def message(error: DomainError) -> str:
             return f"El proyecto {name!r} esta archivado."
         case ClientNotFound(name):
             return f"No existe el cliente {name!r}."
+        case DefaultClientMissing(client_id):
+            return f"El cliente por defecto (#{client_id}) esta borrado. {CHANGE_CLIENT}"
         case ProjectNameTaken(name):
             return f"Ya existe un proyecto llamado {name!r}."
         case ClientNameTaken(name):

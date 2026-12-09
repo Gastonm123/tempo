@@ -2,6 +2,7 @@ import unittest
 from datetime import timedelta
 
 from tempo.db import SqliteStore
+from tempo.models import Settings
 from tempo.result import ClientNameTaken, Err
 from tests.helpers import HOUR, at, ok
 
@@ -36,12 +37,14 @@ class SchemaRulesTest(unittest.TestCase):
                          [("2026-10", self.client.id), ("2026-10", self.client.id)])
 
 
-    def test_alarm_defaults_on_and_is_saved(self) -> None:
-        self.assertTrue(self.store.settings().alarm)
+    def test_settings_defaults_and_saved_values(self) -> None:
+        self.assertEqual(self.store.settings(), Settings())
         self.store.set_alarm(False)
-        self.assertFalse(self.store.settings().alarm)
+        self.store.set_default_client(self.client.id)
+        self.store.set_default_work("api")
         self.store.set_alarm(True)
-        self.assertTrue(self.store.settings().alarm)
+        self.assertEqual(self.store.settings(),
+                         Settings(alarm=True, client_id=self.client.id, work="api"))
 
 
 class RoundTripTest(unittest.TestCase):

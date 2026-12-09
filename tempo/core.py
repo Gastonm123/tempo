@@ -40,6 +40,7 @@ from tempo.result import (
     ClientNameTaken,
     ClientNotArchived,
     ClientNotFound,
+    DefaultClientMissing,
     EmptyDescription,
     EmptyMonth,
     Err,
@@ -615,6 +616,42 @@ class Tempo:
         relee enseguida y, si se desactiva mientras suena, la corta."""
         self._store.set_alarm(enabled)
         return Ok(None)
+
+    @atomic_write
+    def set_default_client(
+        self, name: str
+    ) -> Result[Client, InvalidName | ClientNotFound | ClientArchived]:
+        """Guarda el cliente de `tempo start` por id: renombrarlo no lo pierde."""
+        match clean_name(name):
+            case Err() as invalid:
+                return invalid
+            case Ok(clean):
+                pass
+        client = self._store.find_client(clean)
+        if client is None:
+            return Err(ClientNotFound(clean))
+        if client.archived:
+            return Err(ClientArchived(client.name))
+        self._store.set_default_client(client.id)
+        return Ok(client)
+
+    def default_client(self) -> Result[Client | None, DefaultClientMissing]:
+        """Cliente por defecto, aunque este archivado. Ok(None) = sin configurar."""
+        client_id = self._store.settings().client_id
+        if client_id is None:
+            return Ok(None)
+        client = self._store.get_client(client_id)
+        return Err(DefaultClientMissing(client_id)) if client is None else Ok(client)
+
+    @atomic_write
+    def set_default_work(self, text: str) -> Result[str, EmptyDescription]:
+        """Guarda el trabajo realizado de `tempo start`, sin espacios en los extremos."""
+        match clean_description(text):
+            case Err() as empty:
+                return empty
+            case Ok(clean):
+                self._store.set_default_work(clean)
+                return Ok(clean)
 
     # --- Reportes -----------------------------------------------------------
 

@@ -20,6 +20,8 @@ class Settings:
     """Configuracion del usuario guardada en la base (`tempo config`)."""
 
     alarm: bool = True  # False: el vencimiento se avisa con un aviso comun
+    client_id: int | None = None  # cliente de `tempo start`; None = sin configurar
+    work: str | None = None  # trabajo realizado de `tempo start`; None = sin configurar
 
 
 @dataclass(frozen=True, slots=True)

@@ -108,6 +108,13 @@ class ProjectNameTaken:
 
 
 @dataclass(frozen=True, slots=True)
+class DefaultClientMissing:
+    """El cliente por defecto guardado en `settings` ya no existe."""
+
+    client_id: int
+
+
+@dataclass(frozen=True, slots=True)
 class ClientNameTaken:
     name: str
 
@@ -204,6 +211,7 @@ type DomainError = (
     | NotPaused
     | SessionExpired
     | ProjectNotFound
+    | DefaultClientMissing
     | ProjectArchived
     | ClientNotFound
     | ProjectNameTaken

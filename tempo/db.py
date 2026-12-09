@@ -118,6 +118,8 @@ class Store(Protocol):
         """Configuracion guardada; lo que no se guardo toma su valor por defecto."""
         ...
     def set_alarm(self, enabled: bool) -> None: ...
+    def set_default_client(self, client_id: int) -> None: ...
+    def set_default_work(self, text: str) -> None: ...
 
 
 class SqliteStore(Store):
@@ -451,12 +453,23 @@ class SqliteStore(Store):
     def settings(self) -> Settings:
         values = {row["key"]: row["value"] for row in self._conn.execute(
             "SELECT key, value FROM settings")}
-        alarm = values.get("alarm")
-        return Settings() if alarm is None else Settings(alarm=alarm == "on")
+        client = values.get("client")
+        return Settings(alarm=values.get("alarm", "on") == "on",
+                        client_id=None if client is None else int(client),
+                        work=values.get("work"))
+
+    def _set(self, key: str, value: str) -> None:
+        self._conn.execute(
+            "INSERT INTO settings(key, value) VALUES (?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
 
     def set_alarm(self, enabled: bool) -> None:
-        self._conn.execute(
-            "INSERT INTO settings(key, value) VALUES ('alarm', ?)"
-            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            ("on" if enabled else "off",),
-        )
+        self._set("alarm", "on" if enabled else "off")
+
+    def set_default_client(self, client_id: int) -> None:
+        self._set("client", str(client_id))
+
+    def set_default_work(self, text: str) -> None:
+        self._set("work", text)

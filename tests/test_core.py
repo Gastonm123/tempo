@@ -8,6 +8,7 @@ from pathlib import Path
 from tempo.clock import FakeClock
 from tempo.core import Tempo
 from tempo.db import SqliteStore
+from tempo.models import Client
 from tempo.store_files import MemoryReportStore
 from tempo.supervisor import FakeSupervisor
 
@@ -16,11 +17,13 @@ from tempo.result import (
     ClientArchived,
     ClientNotArchived,
     ClientNotFound,
+    DefaultClientMissing,
     EmptyDescription,
     Err,
     InvalidInterval,
     InvalidName,
     NotPaused,
+    Ok,
     SessionAlreadyActive,
     SessionExpired,
     SessionIsActive,
@@ -213,6 +216,26 @@ class ClientsTest(unittest.TestCase):
         self.rig.store.add_export("2026-11", self.acme.id, at(11, 9, 12))
         ok(self.tempo.edit_client(self.acme.id, "Acme SRL"))
         self.assertEqual(ok(self.tempo.status()).session.client_name, "Acme SRL")
+
+    def test_default_client(self) -> None:
+        self.assertEqual(self.tempo.default_client(), Ok(None))
+        self.assertEqual(self.tempo.set_default_client("Otro"), Err(ClientNotFound("Otro")))
+        ok(self.tempo.set_default_client(" Acme "))
+        ok(self.tempo.edit_client(self.acme.id, "Acme SRL"))
+        self.assertEqual(ok(self.tempo.default_client()),
+                         Client(self.acme.id, "Acme SRL", archived=False))
+        ok(self.tempo.archive_client(self.acme.id))
+        self.assertEqual(self.tempo.set_default_client("Acme SRL"),
+                         Err(ClientArchived("Acme SRL")))
+        self.assertEqual(ok(self.tempo.default_client()),
+                         Client(self.acme.id, "Acme SRL", archived=True))
+        self.rig.store._conn.execute("DELETE FROM clients WHERE id = ?", (self.acme.id,))
+        self.assertEqual(self.tempo.default_client(), Err(DefaultClientMissing(self.acme.id)))
+
+    def test_default_work(self) -> None:
+        self.assertEqual(self.tempo.set_default_work("  "), Err(EmptyDescription()))
+        self.assertEqual(self.tempo.set_default_work(" api "), Ok("api"))
+        self.assertEqual(self.tempo.settings().work, "api")
 
 
 class ConcurrencyTest(unittest.TestCase):
