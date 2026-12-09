@@ -172,7 +172,8 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(term.lines, [])
 
     def test_config_alarm(self) -> None:
-        self.assertEqual(self.run_cli("config")[1].lines, ["alarm: on"])
+        self.assertEqual(self.run_cli("config")[1].lines,
+                         ["alarm: on", "client: (sin definir)", "work: (sin definir)"])
         calls = self.rig.supervisor.calls
         code, term = self.run_cli("config", "alarm", "off")
         self.assertEqual(code, 0)
@@ -182,6 +183,23 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.run_cli("config", "alarm")[1].lines, ["alarm: off"])
         self.run_cli("config", "alarm", "on")
         self.assertTrue(self.rig.tempo.settings().alarm)
+
+    def test_config_client_and_work(self) -> None:
+        acme = ok(self.rig.tempo.add_client("Mi cliente"))
+        self.assertEqual(self.run_cli("config", "client", "Mi cliente")[1].lines,
+                         ["client: Mi cliente"])
+        self.assertEqual(self.run_cli("config", "work", "Trabajando en la api")[1].lines,
+                         ["work: Trabajando en la api"])
+        ok(self.rig.tempo.archive_client(acme.id))
+        self.assertEqual(self.run_cli("config")[1].lines,
+                         ["alarm: on", "client: Mi cliente (archivado)",
+                          "work: Trabajando en la api"])
+        for argv, error in ((("client", "Otro"), "No existe el cliente 'Otro'."),
+                            (("client", " "), "El nombre no puede estar vacio."),
+                            (("work", ""), "El trabajo realizado no puede estar vacio.")):
+            with self.subTest(argv=argv):
+                code, term = self.run_cli("config", *argv)
+                self.assertEqual((code, term.errors), (1, [error]))
 
     def test_version(self) -> None:
         stdout = io.StringIO()
@@ -195,7 +213,9 @@ class CliTest(unittest.TestCase):
                                                              " --md: no se combina con --csv"),
                                (["list", "--nada"], "tempo list: error: argumentos desconocidos:"
                                                     " --nada"),
-                               (["edit"], "tempo edit: error: faltan los argumentos: ID")):
+                               (["edit"], "tempo edit: error: faltan los argumentos: ID"),
+                               (["config", "client", "Mi", "cliente"],
+                                "tempo config client: error: argumentos desconocidos: cliente")):
             stderr = io.StringIO()
             with self.subTest(argv=argv), contextlib.redirect_stderr(stderr):
                 with self.assertRaises(SystemExit):

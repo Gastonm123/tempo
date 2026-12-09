@@ -1155,6 +1155,13 @@ def build_parser(list_days: int, report_days: int) -> argparse.ArgumentParser:
     add("alarm", cmd_config_alarm, "alarma al vencer la sesion; sin valor muestra el actual",
         config_cmds).add_argument("value", nargs="?", choices=("on", "off"), metavar="on|off",
                                   help="on: suena en loop; off: notificacion comun")
+    add("client", cmd_config_client, "cliente de `tempo start`; sin valor muestra el actual",
+        config_cmds).add_argument("value", nargs="?", metavar="NOMBRE",
+                                  help='cliente activo; entre comillas si tiene espacios')
+    add("work", cmd_config_work,
+        "trabajo realizado de `tempo start`; sin valor muestra el actual",
+        config_cmds).add_argument("value", nargs="?", metavar="TRABAJO",
+                                  help='entre comillas si tiene espacios')
     return parser
 
 
@@ -1165,9 +1172,28 @@ def on_off(enabled: bool) -> str:
     return "on" if enabled else "off"
 
 
+UNSET = "(sin definir)"
+
+
+def client_setting(tempo: Tempo) -> str:
+    match tempo.default_client():
+        case Err(missing):
+            return f"(borrado, #{missing.client_id})"
+        case Ok(client):
+            if client is None:
+                return UNSET
+            return f"{client.name} (archivado)" if client.archived else client.name
+
+
+def work_setting(tempo: Tempo) -> str:
+    work = tempo.settings().work
+    return UNSET if work is None else work
+
+
 def cmd_config(app: Deps, args: argparse.Namespace) -> int:
-    settings = app.tempo.settings()
-    app.terminal.write(f"alarm: {on_off(settings.alarm)}")
+    app.terminal.write(f"alarm: {on_off(app.tempo.settings().alarm)}")
+    app.terminal.write(f"client: {client_setting(app.tempo)}")
+    app.terminal.write(f"work: {work_setting(app.tempo)}")
     return 0
 
 
@@ -1180,6 +1206,30 @@ def cmd_config_alarm(app: Deps, args: argparse.Namespace) -> int:
             case Err(never):
                 assert_never(never)
     app.terminal.write(f"alarm: {on_off(app.tempo.settings().alarm)}")
+    return 0
+
+
+def cmd_config_client(app: Deps, args: argparse.Namespace) -> int:
+    """Sin valor muestra el cliente; con valor lo cambia y muestra como quedo."""
+    if args.value is not None:
+        match app.tempo.set_default_client(args.value):
+            case Err(error):
+                return fail(app.terminal, error)
+            case Ok():
+                pass
+    app.terminal.write(f"client: {client_setting(app.tempo)}")
+    return 0
+
+
+def cmd_config_work(app: Deps, args: argparse.Namespace) -> int:
+    """Sin valor muestra el trabajo; con valor lo cambia y muestra como quedo."""
+    if args.value is not None:
+        match app.tempo.set_default_work(args.value):
+            case Err(error):
+                return fail(app.terminal, error)
+            case Ok():
+                pass
+    app.terminal.write(f"work: {work_setting(app.tempo)}")
     return 0
 
 
